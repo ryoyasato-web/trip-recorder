@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="現場記録">
-<title>出張現場記録 v0.7.10</title>
+<title>出張現場記録 v0.7.11</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
@@ -200,7 +200,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
 <header>
   <div class="header-row">
     <div>
-      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.7.10</span></div>
+      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.7.11</span></div>
       <div id="clock" class="sub"></div>
     </div>
     <div class="header-actions">
@@ -331,7 +331,8 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
   <div class="sheet">
     <div class="sheet-title"><span>データ管理</span><button class="ghost" aria-label="閉じる" onclick="closeDataMenu()">✕</button></div>
     <button class="sheet-btn primary" onclick="downloadJson()">PC用記録データを書き出す（写真なし）</button>
-    <button class="sheet-btn" onclick="exportPackage()">端末バックアップZIP（写真込み）</button>
+    <button class="sheet-btn" onclick="exportPackage(this)">バックアップZIPを作成（写真込み）</button>
+    <div id="backup-export" aria-live="polite"></div>
     <label class="sheet-btn" style="display:block;cursor:pointer;text-align:center">
       <input id="import-package" type="file" accept=".zip,.json,application/zip,application/json" hidden>
       既存データを読み込む
@@ -346,7 +347,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
 <div id="photo-gallery" class="modal" onclick="if(event.target===this)closePhotoGallery()">
   <div class="modal-card" role="dialog" aria-modal="true" aria-label="写真一覧">
     <div class="sheet-title"><span>写真一覧 <span id="gallery-count" class="meta"></span></span><button class="ghost" aria-label="写真一覧を閉じる" onclick="closePhotoGallery()">✕</button></div>
-    <p class="meta">保存したい写真を選択し、選択分だけまとめてZIP保存できます。写真をタップすると拡大できます。</p>
+    <p class="meta">選択した写真をそのまま共有するか、ZIPにまとめて共有・保存できます。</p>
     <div class="gallery-toolbar">
       <div class="gallery-date">
         <label>開始日<input id="gallery-start-date" type="date"></label>
@@ -361,8 +362,8 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
       <div class="gallery-toolbar-row">
         <button class="secondary" onclick="setAllGalleryPhotos(true)">表示中の写真を全選択</button>
         <button class="secondary" onclick="setAllGalleryPhotos(false)">選択解除</button>
-        <button id="gallery-save-device" class="secondary" onclick="saveSelectedGalleryToDevice()" disabled>端末に保存</button>
-        <button id="gallery-save-selected" class="secondary" onclick="saveSelectedGalleryPhotos(this)" disabled>選択した写真を保存（ZIP）</button>
+        <button id="gallery-save-device" class="secondary" onclick="saveSelectedGalleryToDevice()" disabled>写真を共有・保存</button>
+        <button id="gallery-save-selected" class="secondary" onclick="saveSelectedGalleryPhotos(this)" disabled>ZIPを作成</button>
         <span id="gallery-selected-count" class="meta" style="margin:0">0枚選択</span>
       </div>
     </div>
@@ -661,16 +662,54 @@ function selectedGalleryExports(stamp=false){
     return [{row,name,takenAt:item.takenAt}];
   });
 }
-function galleryExportMessage(message){
-  const panel=$("gallery-export"),note=document.createElement("p");
+function setExportMessage(panel,message){
+  const note=document.createElement("p");
   note.className="meta";note.textContent=message;
   panel.replaceChildren(note);
+  return note;
+}
+function galleryExportMessage(message){
+  const panel=$("gallery-export");
+  setExportMessage(panel,message);
   return panel;
 }
-function galleryExportButton(panel,label,action){
+function addExportButton(panel,label,action){
   const button=document.createElement("button");
-  button.className="secondary";button.textContent=label;button.onclick=action;
+  button.type="button";button.className="secondary";button.textContent=label;button.onclick=action;
   panel.append(button);
+  return button;
+}
+function showZipExport(panel,blob,name){
+  const status=setExportMessage(panel,"ZIPを作成しました。"+name);
+  const actions=document.createElement("div");
+  actions.className="gallery-toolbar-row";
+  panel.append(actions);
+
+  addExportButton(actions,"ZIPをダウンロード",()=>{
+    try{
+      downloadBlob(blob,name);
+      status.textContent="保存先は「ファイル」アプリの「ダウンロード」など、ブラウザの設定で指定した場所です。";
+    }catch(e){
+      console.error(e);
+      status.textContent="ZIPのダウンロードを開始できませんでした。";
+    }
+  });
+
+  if(typeof File!=="function"||!navigator.share||!navigator.canShare)return;
+  const data={files:[new File([blob],name,{type:"application/zip"})]};
+  if(!navigator.canShare(data))return;
+  const share=addExportButton(actions,"ZIPを共有",async()=>{
+    share.disabled=true;
+    try{
+      await navigator.share(data);
+    }catch(e){
+      if(e.name!=="AbortError"){
+        console.error(e);
+        status.textContent="共有を開けませんでした。ZIPをダウンロードしてから共有できます。";
+      }
+    }finally{share.disabled=false}
+  });
+  actions.prepend(share);
 }
 async function stampGalleryPhoto({row,takenAt}){
   if(!takenAt)throw new Error("撮影日時が記録されていません。");
@@ -734,7 +773,7 @@ async function saveSelectedGalleryToDevice(){
     }
     if(progress.parentNode!==panel)return;
     galleryExportMessage("日時入り写真ができました。下のボタンを押して保存してください。");
-    galleryExportButton(panel,"日時入り写真を保存",()=>shareGalleryExports(prepared));
+    addExportButton(panel,"日時入り写真を共有・保存",()=>shareGalleryExports(prepared));
   }catch(e){
     if(progress.parentNode===panel){
       galleryExportMessage("日時入り写真を作成できませんでした（"+e.message+"）。「撮影日時を入れる」をオフにすると元の写真を保存できます。");
@@ -760,7 +799,7 @@ async function shareGalleryExports(selected){
   }
   if(session!==gallerySession||panelBefore!==$("gallery-export").firstChild)return;
   const panel=galleryExportMessage("一括共有を利用できないため、下のボタンを1枚ずつ押して保存してください。");
-  selected.forEach(({row,name})=>galleryExportButton(panel,name,()=>{
+  selected.forEach(({row,name})=>addExportButton(panel,name,()=>{
     try{downloadBlob(row.blob,name)}
     catch(e){console.error(e);alert(name+" をダウンロードできませんでした。")}
   }));
@@ -771,13 +810,14 @@ async function saveSelectedGalleryPhotos(button){
   if(!selected.length||galleryZipBusy)return;
   galleryZipBusy=true;
   button.disabled=true;button.textContent="ZIPを作成中…";
-  const progress=galleryExportMessage(selected.length+"枚のZIPを作成中…").firstChild;
+  const panel=$("gallery-export");
+  const progress=setExportMessage(panel,selected.length+"枚のZIPを作成中…");
   let step="ZIP機能の読み込み";
   try{
     if(typeof JSZip==="undefined")throw new Error("JSZipが未読込です。通信状態を確認して再読み込みしてください。");
     const zip=new JSZip();
     for(const item of selected){
-      if(progress.parentNode!==$("gallery-export"))return;
+      if(progress.parentNode!==panel)return;
       step=(stampPhoto?"日時入り写真の作成（":"写真の読み込み（")+item.name+"）";
       const blob=stampPhoto?await stampGalleryPhoto(item):item.row.blob;
       if(!(blob instanceof Blob)||!blob.size)throw new Error("写真データが空か、Blob形式ではありません。");
@@ -785,25 +825,18 @@ async function saveSelectedGalleryPhotos(button){
     }
     step="ZIPの生成";
     const blob=await zip.generateAsync({type:"blob",compression:"STORE",streamFiles:true});
-    if(session!==gallerySession)return;
+    if(session!==gallerySession||progress.parentNode!==panel)return;
     const stamp=new Date().toISOString().slice(0,10);
-    const panel=galleryExportMessage(selected.length+"枚のZIPができました。下のボタンを押して保存してください。");
-    galleryExportButton(panel,"ZIPをダウンロード",()=>{
-      try{downloadBlob(blob,"selected_photos_"+stamp+".zip")}
-      catch(e){
-        console.error(e);
-        alert("ZIPのダウンロードを開始できませんでした（"+(e.message||e.name)+"）。「端末に保存」をお試しください。");
-      }
-    });
+    showZipExport(panel,blob,"selected_photos_"+stamp+".zip");
   }catch(e){
     console.error(e);
-    if(session===gallerySession){
+    if(session===gallerySession&&progress.parentNode===panel){
       galleryExportMessage(step+"に失敗しました（"+(e.message||e.name)+"）。"+
-        (stampPhoto?"「撮影日時を入れる」をオフにして再試行するか、":"")+"「端末に保存」をお試しください。");
+        (stampPhoto?"「撮影日時を入れる」をオフにして再試行するか、":"")+"「写真を共有・保存」をお試しください。");
     }
   }finally{
     galleryZipBusy=false;
-    button.textContent="選択した写真を保存（ZIP）";
+    button.textContent="ZIPを作成";
     updateGallerySelectionUI();
   }
 }
@@ -928,7 +961,7 @@ document.addEventListener("keydown",event=>{
 
 function toast(msg){const el=document.getElementById("toast");if(!el)return;el.textContent=msg;el.classList.add("show");clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.remove("show"),1800)}
 function openDataMenu(){dataMenu.classList.add("open")}
-function closeDataMenu(){dataMenu.classList.remove("open")}
+function closeDataMenu(){dataMenu.classList.remove("open");$("backup-export").replaceChildren()}
 function packageData(){
   return{
     version:"eri-field-unified-v2",
@@ -945,12 +978,35 @@ function packageData(){
     actions
   };
 }
-async function exportPackage(){
-  if(!records.length){alert("記録がありません。");return}
-  if(typeof JSZip==="undefined"){alert("ZIP機能を読み込めません。ネット接続後に一度アプリを開いてください。");return}
-  const zip=new JSZip();zip.file("trip_records.json",JSON.stringify(packageData(),null,2));const folder=zip.folder("photos");
-  for(const r of records){const rows=await photosFor(r.id);rows.forEach((p,i)=>folder.file(`${r.id}_${i+1}_${p.name}`,p.blob))}
-  const blob=await zip.generateAsync({type:"blob"});downloadBlob(blob,`trip_backup_${new Date().toISOString().slice(0,10)}.zip`);closeDataMenu();
+async function exportPackage(button){
+  const panel=$("backup-export");
+  if(!records.length){setExportMessage(panel,"記録がありません。");return}
+  if(typeof JSZip==="undefined"){
+    setExportMessage(panel,"ZIP機能を読み込めません。ネット接続後に一度アプリを開いてください。");
+    return;
+  }
+  button.disabled=true;
+  const progress=setExportMessage(panel,"バックアップZIPを作成中…");
+  try{
+    const data=packageData();
+    const zip=new JSZip();
+    zip.file("trip_records.json",JSON.stringify(data,null,2));
+    const folder=zip.folder("photos");
+    for(const record of data.records){
+      const rows=await photosFor(record.id);
+      if(progress.parentNode!==panel)return;
+      for(const [index,photo] of rows.entries()){
+        folder.file(`${record.id}_${index+1}_${photo.name}`,photo.blob);
+      }
+    }
+    const blob=await zip.generateAsync({type:"blob"});
+    if(progress.parentNode===panel){
+      showZipExport(panel,blob,`trip_backup_${new Date().toISOString().slice(0,10)}.zip`);
+    }
+  }catch(e){
+    console.error(e);
+    if(progress.parentNode===panel)setExportMessage(panel,"バックアップZIPを作成できませんでした。もう一度お試しください。");
+  }finally{button.disabled=false}
 }
 function downloadJson(){downloadBlob(new Blob([JSON.stringify(packageData(),null,2)],{type:"application/json"}),`trip_records_${new Date().toISOString().slice(0,10)}.json`);closeDataMenu()}
 function downloadBlob(blob,name){const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
