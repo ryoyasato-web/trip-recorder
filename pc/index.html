@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>出張メール・報告ジェネレーター PC v0.6.34 (ERI 総合観測室向け)</title>
+    <title>出張メール・報告ジェネレーター PC v0.6.35 (ERI 総合観測室向け)</title>
     <!-- Tailwind CSS for styling -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- EXIF.js for reading image metadata -->
@@ -157,7 +157,7 @@ body>header{position:sticky;top:0;z-index:30}
 
     <header class="bg-blue-800 text-white p-4 shadow-md flex-shrink-0 flex justify-between items-center">
         <div>
-            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.6.34</span></h1>
+            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.6.35</span></h1>
             <p class="text-xs text-blue-200">現場記録を長期保存し、出張報告まで一元管理</p>
         </div>
         <div class="flex items-center gap-3">
@@ -530,7 +530,7 @@ body>header{position:sticky;top:0;z-index:30}
             <div class="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-[360px_1fr]">
                 <aside class="bg-white border-r p-4 overflow-y-auto">
                     <input id="archive-search" oninput="renderArchiveList()" class="w-full border rounded p-2 text-sm mb-3"
-                        placeholder="日付・用務先・用務・メモなどで検索">
+                        placeholder="名前・日付・用務先・メモなどで検索">
                     <div class="flex gap-2 mb-3">
                         <button id="archive-tab-trips" onclick="setArchiveMode('trips')" class="flex-1 text-sm font-bold bg-indigo-700 text-white rounded px-3 py-2">出張アーカイブ</button>
                         <button id="archive-tab-raw" onclick="setArchiveMode('raw')" class="flex-1 text-sm font-bold bg-gray-100 text-gray-700 rounded px-3 py-2">生記録</button>
@@ -2017,16 +2017,30 @@ body>header{position:sticky;top:0;z-index:30}
             const existingKeys = new Set(preferred.map(key));
             return [...preferred, ...supplemental.filter(record => !existingKeys.has(key(record)))];
         }
-        async function uploadTripArchive(token, archive, trip, snapshot, hasRawRecords) {
+        async function updateTripArchiveIndex(token, updateItems) {
             for (let attempt = 0; attempt < 3; attempt++) {
                 const file = await readDropboxJsonFile(token, DROPBOX_ARCHIVE_INDEX_FILE, true);
                 const index = file?.data ?? { version: "eri-trip-archive-index-v1", items: [] };
                 if (!Array.isArray(index.items) || (file && !file.rev)) {
                     throw new Error("アーカイブ一覧の形式を確認できませんでした。");
                 }
-                const existing = matchingTripArchive(index.items, archive, trip);
+                const result = await updateItems(index.items);
+                const nextIndex = { ...index, items: result.items, updatedAt: new Date().toISOString() };
+                const mode = file ? { ".tag": "update", update: file.rev } : "add";
+                try {
+                    await uploadDropboxJsonPath(token, DROPBOX_ARCHIVE_INDEX_FILE, nextIndex, mode);
+                    return result;
+                } catch (e) {
+                    if (!/\bconflict\b/i.test(e.message) || attempt === 2) throw e;
+                }
+            }
+        }
+        async function uploadTripArchive(token, archive, trip, snapshot, hasRawRecords) {
+            return updateTripArchiveIndex(token, async items => {
+                const existing = matchingTripArchive(items, archive, trip);
                 const id = existing?.id || archive.id;
                 const path = existing?.path || `/archive_${id}.json`;
+                const title = existing?.titleEdited ? existing.title : trip.title;
                 let rawRecords = snapshot.rawRecords;
                 if (existing || archive.savedAt) {
                     const previous = await downloadDropboxJsonPath(token, path, true);
@@ -2039,19 +2053,14 @@ body>header{position:sticky;top:0;z-index:30}
                             : retainArchivedRawRecords(originalRecords, rawRecords);
                     }
                 }
-                await uploadDropboxJsonPath(token, path, { ...snapshot, id, rawRecords });
+                await uploadDropboxJsonPath(token, path, { ...snapshot, id, title, rawRecords });
 
-                const item = { ...trip, id, path, rawRecordCount: rawRecords.length, eventCount: snapshot.events.length };
-                index.items = [item, ...index.items.filter(entry => entry.id !== id)];
-                index.updatedAt = snapshot.savedAt;
-                const mode = file ? { ".tag": "update", update: file.rev } : "add";
-                try {
-                    await uploadDropboxJsonPath(token, DROPBOX_ARCHIVE_INDEX_FILE, index, mode);
-                    return { id, items: index.items };
-                } catch (e) {
-                    if (!/\bconflict\b/i.test(e.message) || attempt === 2) throw e;
-                }
-            }
+                const item = {
+                    ...existing, ...trip, id, path, title,
+                    rawRecordCount: rawRecords.length, eventCount: snapshot.events.length
+                };
+                return { id, items: [item, ...items.filter(entry => entry.id !== id)] };
+            });
         }
         async function saveCurrentTripArchive() {
             if (archiveSaving) return;
@@ -2086,7 +2095,7 @@ body>header{position:sticky;top:0;z-index:30}
                 };
                 const snapshot = {
                     version: "eri-trip-archive-v1",
-                    title, savedAt,
+                    savedAt,
                     basicFields: structuredClone(basicFields),
                     rawRecords: reportRelevantRawRecords(),
                     logs: structuredClone(logs),
@@ -2192,8 +2201,9 @@ body>header{position:sticky;top:0;z-index:30}
                 items.forEach(item => {
                     const b = document.createElement("button");
                     b.className = "w-full text-left border rounded-lg p-3 hover:border-indigo-400 hover:bg-indigo-50 bg-white";
-                    b.innerHTML = `<div class="font-bold text-sm text-gray-800">${escapeHtml(item.title || "出張記録")}</div>
-                        <div class="text-[11px] text-gray-500 mt-1">${escapeHtml(item.destination || "")}</div>
+                    const caption = [item.titleEdited ? item.date : "", item.destination].filter(Boolean).join("　");
+                    b.innerHTML = `<div class="font-bold text-sm text-gray-800 break-words">${escapeHtml(item.title || "出張記録")}</div>
+                        <div class="text-[11px] text-gray-500 mt-1">${escapeHtml(caption)}</div>
                         <div class="text-[11px] text-gray-400 mt-1">生記録 ${Number(item.rawRecordCount)||0}件 / 保存 ${escapeHtml(new Date(item.savedAt).toLocaleString("ja-JP"))}</div>`;
                     b.onclick = () => openTripArchive(item);
                     archiveList.appendChild(b);
@@ -2226,7 +2236,8 @@ body>header{position:sticky;top:0;z-index:30}
                 const token = await getDropboxAccessToken();
                 const a = await downloadDropboxJsonPath(token, item.path, false);
                 if (selectedArchiveId === item.id) {
-                    renderTripArchiveDetail({ ...a, id: item.id, savedAt: a.savedAt || item.savedAt });
+                    const title = archiveIndex.find(entry => entry.id === item.id)?.title || item.title || a.title;
+                    renderTripArchiveDetail({ ...a, id: item.id, title, savedAt: a.savedAt || item.savedAt });
                 }
             } catch (e) {
                 if (selectedArchiveId === item.id) {
@@ -2235,6 +2246,49 @@ body>header{position:sticky;top:0;z-index:30}
             }
         }
         let selectedTripArchive = null;
+
+        async function renameTripArchive(form) {
+            const archive = selectedTripArchive;
+            const input = form.elements.namedItem("archiveTitle");
+            const button = form.querySelector('button[type="submit"]');
+            const status = form.querySelector('[role="status"]');
+            if (!archive || button.disabled) return;
+            const title = input.value.trim();
+            if (!title) {
+                status.textContent = "出張アーカイブ名を入力してください。";
+                input.focus();
+                return;
+            }
+            button.disabled = true;
+            input.readOnly = true;
+            status.textContent = "保存中…";
+            try {
+                const token = await getDropboxAccessToken();
+                // 一覧の名前を更新し、同じアーカイブIDで後日報告を更新しても引き継ぐ。
+                const saved = await updateTripArchiveIndex(token, items => {
+                    if (!items.some(item => item.id === archive.id)) {
+                        throw new Error("この出張アーカイブが見つかりませんでした。一覧を更新してください。");
+                    }
+                    return {
+                        items: items.map(item => item.id === archive.id ? { ...item, title, titleEdited: true } : item)
+                    };
+                });
+                archiveIndex = saved.items;
+                renderArchiveList();
+                if (selectedTripArchive === archive && form.isConnected) {
+                    archive.title = title;
+                    document.getElementById("archive-detail-title").textContent = title;
+                    input.value = title;
+                    status.textContent = "名前を保存しました。";
+                }
+            } catch (e) {
+                console.error(e);
+                status.textContent = `名前の保存に失敗しました。${e.message || e}`;
+            } finally {
+                button.disabled = false;
+                input.readOnly = false;
+            }
+        }
 
         function restoreTripArchive() {
             const a = selectedTripArchive;
@@ -2273,7 +2327,18 @@ body>header{position:sticky;top:0;z-index:30}
             archiveDetail.innerHTML = `
                 <div class="max-w-5xl mx-auto space-y-4">
                     <div class="bg-white border rounded-xl p-5">
-                        <h3 class="text-xl font-bold text-gray-900">${escapeHtml(a.title || "出張記録")}</h3>
+                        <h3 id="archive-detail-title" class="text-xl font-bold text-gray-900 break-words">${escapeHtml(a.title || "出張記録")}</h3>
+                        <details class="mt-2">
+                            <summary class="cursor-pointer text-sm font-medium text-indigo-700">名前を編集</summary>
+                            <form class="mt-2" onsubmit="event.preventDefault(); renameTripArchive(this)">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <input name="archiveTitle" value="${escapeHtml(a.title || "出張記録")}" required
+                                        aria-label="出張アーカイブ名" class="w-full sm:w-80 border rounded px-3 py-2 text-sm">
+                                    <button type="submit" class="bg-indigo-700 text-white px-4 py-2 rounded text-sm disabled:opacity-50">名前を保存</button>
+                                </div>
+                                <div role="status" class="mt-1 text-xs text-gray-600"></div>
+                            </form>
+                        </details>
                         <button onclick="restoreTripArchive()" class="mt-3 bg-indigo-700 text-white px-4 py-2 rounded">この出張を編集画面へ復元</button>
                         <div class="text-xs text-gray-500 mt-1">保存：${escapeHtml(new Date(a.savedAt).toLocaleString("ja-JP"))}</div>
                     </div>
