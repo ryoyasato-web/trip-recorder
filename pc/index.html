@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>出張メール・報告ジェネレーター PC v0.6.33 (ERI 総合観測室向け)</title>
+    <title>出張メール・報告ジェネレーター PC v0.6.34 (ERI 総合観測室向け)</title>
     <!-- Tailwind CSS for styling -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- EXIF.js for reading image metadata -->
@@ -157,7 +157,7 @@ body>header{position:sticky;top:0;z-index:30}
 
     <header class="bg-blue-800 text-white p-4 shadow-md flex-shrink-0 flex justify-between items-center">
         <div>
-            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.6.33</span></h1>
+            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.6.34</span></h1>
             <p class="text-xs text-blue-200">現場記録を長期保存し、出張報告まで一元管理</p>
         </div>
         <div class="flex items-center gap-3">
@@ -737,21 +737,32 @@ body>header{position:sticky;top:0;z-index:30}
         const archiveDetail = document.getElementById('archive-detail');
         const archiveSearch = document.getElementById('archive-search');
         const archiveListStatus = document.getElementById('archive-list-status');
+        const archiveSaveButton = document.getElementById('archive-save-button');
         const archiveSaveStatus = document.getElementById('archive-save-status');
-        let archivedFingerprint = null;
-        let archivedStatusText = "";
+        let draftArchive = {};
         let archiveSaving = false;
         function archiveFingerprint() {
-            return JSON.stringify([basicFields, logs, events, inputLearnings.value, previewText.value,
-                subjectText.value, mergeMinutesInput?.value, mergeDistanceInput?.value]);
+            const content = JSON.stringify([basicFields, logs, events, inputIntro.value, inputLearnings.value,
+                reportStyleSelect?.value, subjectText.dataset.userEdited ? subjectText.value : "",
+                mergeMinutesInput?.value, mergeDistanceInput?.value]);
+            // 下書きには状態表示用のハッシュだけを保存する。
+            let hash = 2166136261;
+            for (let i = 0; i < content.length; i++) {
+                hash = Math.imul(hash ^ content.charCodeAt(i), 16777619);
+            }
+            return `${content.length}:${hash >>> 0}`;
         }
         function refreshArchiveSaveStatus() {
             if (archiveSaving) return;
-            if (archivedFingerprint !== null && archivedFingerprint !== archiveFingerprint()) {
+            archiveSaveButton.textContent = draftArchive.savedAt ? "出張アーカイブを更新" : "出張アーカイブへ保存";
+            if (!draftArchive.savedAt) {
+                archiveSaveStatus.textContent = "アーカイブ：未保存";
+                archiveSaveStatus.className = "text-xs text-gray-500";
+            } else if (draftArchive.fingerprint !== archiveFingerprint()) {
                 archiveSaveStatus.textContent = "アーカイブ：変更あり・未保存";
                 archiveSaveStatus.className = "text-xs text-amber-700";
-            } else if (archivedFingerprint !== null) {
-                archiveSaveStatus.textContent = archivedStatusText;
+            } else {
+                archiveSaveStatus.textContent = `保存済み：${new Date(draftArchive.savedAt).toLocaleString("ja-JP")}`;
                 archiveSaveStatus.className = "text-xs text-green-700";
             }
         }
@@ -766,7 +777,7 @@ body>header{position:sticky;top:0;z-index:30}
         if (mergeMinutesInput) mergeMinutesInput.addEventListener('change', saveDraft);
         if (mergeDistanceInput) mergeDistanceInput.addEventListener('change', saveDraft);
 
-        function switchMode(mode) {
+        function switchMode(mode, persist = true) {
             currentMode = mode;
             if (mode === 'plan') {
                 tabPlan.className = "flex-1 py-2 text-center font-bold border-b-2 border-blue-600 text-blue-600";
@@ -780,7 +791,7 @@ body>header{position:sticky;top:0;z-index:30}
                 sectionLogsContainer.style.display = 'block';
             }
             updatePreview();
-            if (typeof saveDraft === "function") saveDraft();
+            if (persist) saveDraft();
         }
 
         // プレーンテキストの字下げを、半角と全角の文字幅に合わせる。
@@ -1394,7 +1405,7 @@ body>header{position:sticky;top:0;z-index:30}
             if (e?.message && !parts.some(x => String(x).includes(e.message))) parts.push(e.message);
             return parts.filter(Boolean).join(" / ") || "Dropbox API error";
         }
-        async function downloadDropboxJsonPath(token, path, allowMissing = false) {
+        async function readDropboxJsonFile(token, path, allowMissing = false) {
             if (!window.Dropbox?.Dropbox) throw new Error("Dropbox公式SDKを読み込めません。通信状態を確認してください。");
             const dbx = new window.Dropbox.Dropbox({ accessToken: token });
             try {
@@ -1403,7 +1414,7 @@ body>header{position:sticky;top:0;z-index:30}
                 const blob = data.fileBlob || data.fileBinary;
                 if (!blob) throw new Error("Dropboxから取得したファイル本文を読み取れませんでした");
                 const text = blob instanceof Blob ? await blob.text() : String(blob);
-                return JSON.parse(text);
+                return { data: JSON.parse(text), rev: data.rev };
             } catch (e) {
                 console.error("Dropbox filesDownload error", e);
                 const msg = dropboxErrorMessage(e);
@@ -1412,16 +1423,20 @@ body>header{position:sticky;top:0;z-index:30}
                 throw new Error(msg);
             }
         }
+        async function downloadDropboxJsonPath(token, path, allowMissing = false) {
+            const file = await readDropboxJsonFile(token, path, allowMissing);
+            return file?.data ?? null;
+        }
         async function downloadDropboxJson(token) {
             return downloadDropboxJsonPath(token, DROPBOX_FILE, false);
         }
-        async function uploadDropboxJsonPath(token, path, data) {
+        async function uploadDropboxJsonPath(token, path, data, mode = "overwrite") {
             if (!window.Dropbox?.Dropbox) throw new Error("Dropbox公式SDKを読み込めません。通信状態を確認してください。");
             const dbx = new window.Dropbox.Dropbox({ accessToken: token });
             const contents = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
             try {
                 const res = await dbx.filesUpload({
-                    path, contents, mode: "overwrite", autorename: false, mute: true, strict_conflict: false
+                    path, contents, mode, autorename: false, mute: true, strict_conflict: mode !== "overwrite"
                 });
                 return res?.result || res;
             } catch (e) {
@@ -1464,7 +1479,7 @@ body>header{position:sticky;top:0;z-index:30}
             };
         }
 
-        function parseScheduleDateRange(text) {
+        function parseScheduleDateRange(text, fallbackYear = new Date().getFullYear()) {
             const raw = String(text || "").trim();
             if (!raw) return null;
 
@@ -1496,9 +1511,8 @@ body>header{position:sticky;top:0;z-index:30}
             }
             if (!dates.length) return null;
 
-            const nowYear = new Date().getFullYear();
             const first = dates[0];
-            const startYear = first.year || nowYear;
+            const startYear = first.year || fallbackYear;
             const start = validLocalDate(startYear, first.month, first.day);
             if (!start) return null;
 
@@ -1959,6 +1973,24 @@ body>header{position:sticky;top:0;z-index:30}
             const date = basicFieldValue("日程");
             return [date, duty || destination || "出張記録"].filter(Boolean).join("　");
         }
+        function archiveTripKey({ date, destination, duty, savedAt }) {
+            const normalize = value => String(value || "").normalize("NFKC").trim().replace(/\s+/g, " ");
+            const dateText = normalize(date);
+            const place = normalize(destination);
+            const purpose = normalize(duty);
+            if (!dateText || (!place && !purpose)) return null;
+            const year = new Date(savedAt).getFullYear();
+            const range = parseScheduleDateRange(dateText, year || undefined);
+            return JSON.stringify([range?.label || `${year}:${dateText}`, place, purpose]);
+        }
+        function matchingTripArchive(items, archive, trip) {
+            const linked = items.find(item => item.id === archive.id);
+            if (linked || archive.savedAt) return linked;
+            const key = archiveTripKey(trip);
+            if (!key) return undefined;
+            return items.filter(item => archiveTripKey(item) === key)
+                .sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
+        }
         function reportRelevantRawRecords() {
             if (currentDropboxRawRecords.length) {
                 const eventIds = new Set(events.flatMap(e => e.sourceLogIds || []));
@@ -1978,7 +2010,51 @@ body>header{position:sticky;top:0;z-index:30}
                 sourceFile: l.sourceFile || "", sourceType: l.sourceType || "pc"
             }));
         }
+        function retainArchivedRawRecords(preferred, supplemental) {
+            const key = record => record.uid || JSON.stringify([
+                record.time, record.location, record.sourceType, record.sourceFile, record.actions, record.note
+            ]);
+            const existingKeys = new Set(preferred.map(key));
+            return [...preferred, ...supplemental.filter(record => !existingKeys.has(key(record)))];
+        }
+        async function uploadTripArchive(token, archive, trip, snapshot, hasRawRecords) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const file = await readDropboxJsonFile(token, DROPBOX_ARCHIVE_INDEX_FILE, true);
+                const index = file?.data ?? { version: "eri-trip-archive-index-v1", items: [] };
+                if (!Array.isArray(index.items) || (file && !file.rev)) {
+                    throw new Error("アーカイブ一覧の形式を確認できませんでした。");
+                }
+                const existing = matchingTripArchive(index.items, archive, trip);
+                const id = existing?.id || archive.id;
+                const path = existing?.path || `/archive_${id}.json`;
+                let rawRecords = snapshot.rawRecords;
+                if (existing || archive.savedAt) {
+                    const previous = await downloadDropboxJsonPath(token, path, true);
+                    if (Array.isArray(previous?.rawRecords)) {
+                        const originalRecords = previous.rawRecords.filter(record =>
+                            record.sourceType !== "manual" && record.sourceType !== "pc");
+                        // PCの下書きから再構成した記録より、保存済みの写真名や元メモを優先する。
+                        rawRecords = hasRawRecords
+                            ? retainArchivedRawRecords(rawRecords, originalRecords)
+                            : retainArchivedRawRecords(originalRecords, rawRecords);
+                    }
+                }
+                await uploadDropboxJsonPath(token, path, { ...snapshot, id, rawRecords });
+
+                const item = { ...trip, id, path, rawRecordCount: rawRecords.length, eventCount: snapshot.events.length };
+                index.items = [item, ...index.items.filter(entry => entry.id !== id)];
+                index.updatedAt = snapshot.savedAt;
+                const mode = file ? { ".tag": "update", update: file.rev } : "add";
+                try {
+                    await uploadDropboxJsonPath(token, DROPBOX_ARCHIVE_INDEX_FILE, index, mode);
+                    return { id, items: index.items };
+                } catch (e) {
+                    if (!/\bconflict\b/i.test(e.message) || attempt === 2) throw e;
+                }
+            }
+        }
         async function saveCurrentTripArchive() {
+            if (archiveSaving) return;
             if (!getDropboxAppKey()) { alert("Dropbox App keyを設定してください。"); return; }
             if (!localStorage.getItem(DROPBOX_PC_REFRESH_KEY) && !localStorage.getItem(DROPBOX_PC_ACCESS_KEY)) {
                 alert("先にDropboxへ接続してください。"); return;
@@ -1989,61 +2065,60 @@ body>header{position:sticky;top:0;z-index:30}
             if (!title || title === "出張記録") {
                 if (!confirm("基本情報の「日程」「用務」「用務先」が未入力です。このまま保存しますか？")) return;
             }
-            if (archiveSaving) return;
             archiveSaving = true;
-            const saveButton = document.getElementById("archive-save-button");
-            saveButton.disabled = true;
+            archiveSaveButton.disabled = true;
             archiveSaveStatus.textContent = "Dropboxへ保存中…";
             archiveSaveStatus.className = "text-xs text-indigo-700 mt-2";
+            const archive = draftArchive;
+            let saveFailed = false;
             try {
                 const fingerprint = archiveFingerprint();
-                const id = archiveId();
+                if (!archive.id) {
+                    archive.id = archiveId();
+                    saveDraft(false);
+                }
+                const savedAt = new Date().toISOString();
+                const trip = {
+                    title, savedAt,
+                    date: basicFieldValue("日程"),
+                    destination: basicFieldValue("用務先"),
+                    duty: basicFieldValue("用務")
+                };
                 const snapshot = {
                     version: "eri-trip-archive-v1",
-                    id,
-                    savedAt: new Date().toISOString(),
-                    title,
+                    title, savedAt,
                     basicFields: structuredClone(basicFields),
                     rawRecords: reportRelevantRawRecords(),
                     logs: structuredClone(logs),
                     events: structuredClone(events),
+                    intro: inputIntro.value,
                     learnings: inputLearnings.value,
                     reportText: previewText.value,
+                    reportStyle: reportStyleSelect?.value || "prose",
                     subject: subjectText.value || "",
+                    subjectUserEdited: subjectText.dataset.userEdited || "",
                     mergeMinutes: mergeMinutesInput?.value || "30",
                     mergeDistance: mergeDistanceInput?.value || "500"
                 };
+                const hasRawRecords = currentDropboxRawRecords.length > 0;
                 const token = await getDropboxAccessToken();
-                const path = `/archive_${id}.json`;
-                await uploadDropboxJsonPath(token, path, snapshot);
-
-                let index = await downloadDropboxJsonPath(token, DROPBOX_ARCHIVE_INDEX_FILE, true);
-                if (!index || !Array.isArray(index.items)) index = { version: "eri-trip-archive-index-v1", items: [] };
-                const item = {
-                    id, path, title,
-                    date: basicFieldValue("日程"),
-                    destination: basicFieldValue("用務先"),
-                    duty: basicFieldValue("用務"),
-                    savedAt: snapshot.savedAt,
-                    rawRecordCount: snapshot.rawRecords.length,
-                    eventCount: snapshot.events.length
-                };
-                index.items = [item, ...index.items.filter(x => x.id !== id)];
-                index.updatedAt = new Date().toISOString();
-                await uploadDropboxJsonPath(token, DROPBOX_ARCHIVE_INDEX_FILE, index);
-                archiveIndex = index.items;
-                archivedFingerprint = fingerprint;
-                archiveSaveStatus.textContent = `保存済み：${new Date().toLocaleString("ja-JP")} / 生記録 ${snapshot.rawRecords.length}件`;
-                archivedStatusText = archiveSaveStatus.textContent;
-                archiveSaveStatus.className = "text-xs text-green-700 mt-2";
+                const saved = await uploadTripArchive(token, archive, trip, snapshot, hasRawRecords);
+                archiveIndex = saved.items;
+                if (draftArchive === archive) {
+                    Object.assign(archive, { id: saved.id, savedAt, fingerprint });
+                    saveDraft(false);
+                }
             } catch (e) {
                 console.error(e);
-                archiveSaveStatus.textContent = `保存失敗：${e.message || e}`;
-                archiveSaveStatus.className = "text-xs text-red-700 mt-2";
+                saveFailed = draftArchive === archive;
+                if (saveFailed) {
+                    archiveSaveStatus.textContent = `保存失敗：${e.message || e}`;
+                    archiveSaveStatus.className = "text-xs text-red-700 mt-2";
+                }
             } finally {
                 archiveSaving = false;
-                saveButton.disabled = false;
-                if (archivedFingerprint !== null && !archiveSaveStatus.textContent.startsWith("保存失敗")) refreshArchiveSaveStatus();
+                archiveSaveButton.disabled = false;
+                if (!saveFailed) refreshArchiveSaveStatus();
             }
         }
         function openArchiveView() {
@@ -2053,6 +2128,9 @@ body>header{position:sticky;top:0;z-index:30}
             refreshArchiveView();
         }
         function closeArchiveView() {
+            selectedArchiveId = null;
+            selectedTripArchive = null;
+            renderArchiveEmptyDetail();
             archiveView.classList.add("hidden");
             archiveView.classList.remove("block");
             editorMain.classList.remove("hidden");
@@ -2142,13 +2220,18 @@ body>header{position:sticky;top:0;z-index:30}
         }
         async function openTripArchive(item) {
             selectedArchiveId = item.id;
+            selectedTripArchive = null;
             archiveDetail.innerHTML = '<div class="text-gray-500">読み込み中…</div>';
             try {
                 const token = await getDropboxAccessToken();
                 const a = await downloadDropboxJsonPath(token, item.path, false);
-                renderTripArchiveDetail(a);
+                if (selectedArchiveId === item.id) {
+                    renderTripArchiveDetail({ ...a, id: item.id, savedAt: a.savedAt || item.savedAt });
+                }
             } catch (e) {
-                archiveDetail.innerHTML = `<div class="text-red-700">読み込み失敗：${escapeHtml(e.message || e)}</div>`;
+                if (selectedArchiveId === item.id) {
+                    archiveDetail.innerHTML = `<div class="text-red-700">読み込み失敗：${escapeHtml(e.message || e)}</div>`;
+                }
             }
         }
         let selectedTripArchive = null;
@@ -2163,17 +2246,23 @@ body>header{position:sticky;top:0;z-index:30}
                 mode: "report", basicFields: a.basicFields || [],
                 logs: a.logs || (a.rawRecords || []).map((r, id) => ({...r, id, task: [...(r.actions || []), r.note || ""].filter(Boolean).join("\n")})),
                 events: a.events || [], learnings: a.learnings || "", subject: a.subject || "",
-                subjectUserEdited: "", memo: "", excludedDropboxSyncIds: [],
+                intro: a.intro ?? data.intro, reportStyle: a.reportStyle ?? data.reportStyle,
+                subjectUserEdited: a.subjectUserEdited ?? (a.subject ? "1" : ""), memo: "", excludedDropboxSyncIds: [],
                 manualTripDateOverride: false, manualTripDateStart: "", manualTripDateEnd: "",
-                mergeMinutes: a.mergeMinutes || "30", mergeDistance: a.mergeDistance || "500"
+                mergeMinutes: a.mergeMinutes || "30", mergeDistance: a.mergeDistance || "500",
+                archive: { id: a.id, savedAt: a.savedAt }
             });
             localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
             selectedDropboxLogIds.clear();
             delete subjectText.dataset.userEdited;
             loadDraft();
             currentDropboxRawRecords = structuredClone(a.rawRecords || []);
-            renderBasicFields(); switchMode("report"); renderLogs(); renderEvents();
-            closeArchiveView(); updatePreview(); saveDraft();
+            renderBasicFields(); switchMode("report", false); renderLogs(); renderEvents();
+            closeArchiveView(); updatePreview();
+            if (a.reportText === previewText.value && a.subject === subjectText.value) {
+                draftArchive.fingerprint = archiveFingerprint();
+            }
+            saveDraft(false);
         }
 
         function renderTripArchiveDetail(a) {
@@ -4197,7 +4286,7 @@ body>header{position:sticky;top:0;z-index:30}
             }
         }
 
-        function saveDraft() {
+        function saveDraft(recordUndo = true) {
             refreshArchiveSaveStatus();
             const data = {
                 mode: currentMode,
@@ -4222,13 +4311,14 @@ body>header{position:sticky;top:0;z-index:30}
                 manualTripDateOverride,
                 manualTripDateStart,
                 manualTripDateEnd,
-                excludedDropboxSyncIds: [...excludedDropboxSyncIds]
+                excludedDropboxSyncIds: [...excludedDropboxSyncIds],
+                archive: draftArchive
             };
 
             try {
                 const raw = JSON.stringify(data);
                 const previous = localStorage.getItem(STORAGE_KEY);
-                if (previous && previous !== raw) rememberDraftForUndo(previous);
+                if (recordUndo && previous && previous !== raw) rememberDraftForUndo(previous);
                 localStorage.setItem(STORAGE_KEY, raw);
                 refreshUndoButton();
                 saveStatus.textContent = "自動保存: 保存済み";
@@ -4258,6 +4348,8 @@ body>header{position:sticky;top:0;z-index:30}
                 }
                 if (!raw) return;
                 const data = JSON.parse(raw);
+                draftArchive = typeof data.archive?.id === "string" ? data.archive : {};
+                currentDropboxRawRecords = [];
                 if (typeof data.intro === "string") inputIntro.value = data.intro;
                 if (Array.isArray(data.basicFields)) {
                     basicFields = data.basicFields.map(field => ({
@@ -4338,6 +4430,8 @@ body>header{position:sticky;top:0;z-index:30}
             logIdCounter = 0;
             events = [];
             eventIdCounter = 0;
+            draftArchive = {};
+            currentDropboxRawRecords = [];
             manualTripDateOverride = false;
             manualTripDateStart = "";
             manualTripDateEnd = "";
