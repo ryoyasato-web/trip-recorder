@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>出張メール・報告ジェネレーター PC v0.6.36 (ERI 総合観測室向け)</title>
+    <title>出張メール・報告ジェネレーター PC v0.7.0 (ERI 総合観測室向け)</title>
     <!-- Tailwind CSS for styling -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- EXIF.js for reading image metadata -->
@@ -157,7 +157,7 @@ body>header{position:sticky;top:0;z-index:30}
 
     <header class="bg-blue-800 text-white p-4 shadow-md flex-shrink-0 flex justify-between items-center">
         <div>
-            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.6.36</span></h1>
+            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.7.0</span></h1>
             <p class="text-xs text-blue-200">現場記録を長期保存し、出張報告まで一元管理</p>
         </div>
         <div class="flex items-center gap-3">
@@ -429,18 +429,28 @@ body>header{position:sticky;top:0;z-index:30}
                             <div>
                                 <div class="text-sm font-bold text-gray-800">④ 自動整理して報告文を作る</div>
                                 <p class="text-[11px] text-gray-500 mt-1">
-                                    近い時刻・場所の記録をまとめ、報告文のたたき台を作ります。
+                                    記録のまとまりと報告本文を確認・編集できます。
                                 </p>
                             </div>
                             <div class="flex items-center gap-2">
-                                <label class="text-xs text-gray-500">出力形式</label>
-                                <select id="report-style" class="text-xs border rounded-lg px-2 py-1.5 bg-white" onchange="updatePreview(); saveDraft()">
+                                <label for="report-style" class="text-xs text-gray-500">出力形式</label>
+                                <select id="report-style" class="text-xs border rounded-lg px-2 py-1.5 bg-white">
+                                    <option value="visits">訪問別・提出用</option>
                                     <option value="prose">文章形式</option>
                                     <option value="timeline">時系列・箇条書き</option>
                                 </select>
                             </div>
                         </div>
 
+                        <section id="visit-review" aria-label="訪問別の報告編集" class="hidden space-y-3 rounded-xl border border-indigo-100 bg-slate-50 p-3">
+                            <label for="visit-purpose" class="block text-sm font-bold text-gray-800">出張目的（任意）</label>
+                            <textarea id="visit-purpose" rows="2" class="block w-full rounded border p-2 text-sm" placeholder="例：西茨城MT観測点の機材設置・動作確認"></textarea>
+                            <div class="grid items-start gap-3 xl:grid-cols-[minmax(9rem,1fr)_minmax(0,3fr)]">
+                                <nav aria-label="訪問タイムライン" id="visit-timeline" class="max-h-60 overflow-y-auto rounded-lg border bg-white p-2 xl:max-h-[36rem]"></nav>
+                                <div id="visit-detail" class="min-w-0 space-y-3 text-sm"></div>
+                            </div>
+                        </section>
+                        <div id="legacy-organize">
                         <div class="rounded-lg border border-indigo-200 bg-indigo-50 p-3">
                             <button onclick="buildEventsFromLogs(true)" class="w-full bg-indigo-700 hover:bg-indigo-800 text-white font-bold px-4 py-2 rounded-lg shadow">
                                 ✨ 自動整理・文章生成
@@ -469,6 +479,7 @@ body>header{position:sticky;top:0;z-index:30}
 
                         <div id="events-summary" class="text-xs text-gray-500 mt-3">まだ整理していません。</div>
                         <div id="events-container" class="space-y-3 mt-3"></div>
+                        </div>
                     </div>
                 </section>
 
@@ -612,6 +623,7 @@ body>header{position:sticky;top:0;z-index:30}
         </div>
     </div>
 
+    <script src="./visits.js?v=1"></script>
     <script>
         // アプリケーションの状態
         let logs = [];
@@ -620,6 +632,7 @@ body>header{position:sticky;top:0;z-index:30}
         let eventIdCounter = 0;
         let fieldPackageZip = null;
         let fieldPackagePhotoIndex = new Map();
+        let fieldPackagePhotoSources = new Map();
         let currentMode = 'plan'; // 'plan' or 'report'
         let timelinePoints = [];
         let timelineVisits = [];
@@ -746,7 +759,8 @@ body>header{position:sticky;top:0;z-index:30}
         function archiveFingerprint() {
             const content = JSON.stringify([basicFields, logs, events, inputIntro.value, inputLearnings.value,
                 reportStyleSelect?.value, subjectText.dataset.userEdited ? subjectText.value : "",
-                mergeMinutesInput?.value, mergeDistanceInput?.value]);
+                mergeMinutesInput?.value, mergeDistanceInput?.value,
+                ...(reportStyleSelect?.value === "visits" ? [visitReview] : [])]);
             // 下書きには状態表示用のハッシュだけを保存する。
             let hash = 2166136261;
             for (let i = 0; i < content.length; i++) {
@@ -778,6 +792,10 @@ body>header{position:sticky;top:0;z-index:30}
         if (basicPasteInput) basicPasteInput.addEventListener('input', saveDraft);
         if (mergeMinutesInput) mergeMinutesInput.addEventListener('change', saveDraft);
         if (mergeDistanceInput) mergeDistanceInput.addEventListener('change', saveDraft);
+        reportStyleSelect.addEventListener('change', () => {
+            if (visitReviewEnabled()) rawRecordsDetails.open = false;
+            renderVisitReview(); updatePreview(); saveDraft();
+        });
 
         function switchMode(mode, persist = true) {
             currentMode = mode;
@@ -793,7 +811,9 @@ body>header{position:sticky;top:0;z-index:30}
                 sectionSafety.style.display = 'none';
                 sectionLogsContainer.style.display = 'block';
             }
+            if (visitReviewEnabled()) rawRecordsDetails.open = false;
             updatePreview();
+            renderVisitReview();
             if (persist) saveDraft();
         }
 
@@ -1221,6 +1241,11 @@ body>header{position:sticky;top:0;z-index:30}
                     sourceSyncId: rec.uid || null,
                     sourceSyncIds: Array.isArray(rec._mergedUids) ? rec._mergedUids : [rec.uid].filter(Boolean),
                     sourceGroupKey: rawRecordPickerKey(rec),
+                    sourceUpdatedAt: rec.updatedAt || "",
+                    visitId: typeof rec.visitId === "string" ? rec.visitId : "",
+                    visitEvent: rec.visitEvent || "",
+                    timeApprox: Boolean(rec.timeApprox),
+                    outcome: rec.outcome || "", issue: rec.issue || "", response: rec.response || "", result: rec.result || "",
                     time: rec.time || "",
                     location: rec.location || "",
                     lat: rec.lat ?? null,
@@ -1243,6 +1268,7 @@ body>header{position:sticky;top:0;z-index:30}
                 let data;
                 fieldPackageZip = null;
                 fieldPackagePhotoIndex = new Map();
+                fieldPackagePhotoSources = new Map();
 
                 if (file.name.toLowerCase().endsWith(".zip")) {
                     const zip = await JSZip.loadAsync(file);
@@ -1250,6 +1276,7 @@ body>header{position:sticky;top:0;z-index:30}
                     const jsonFile = zip.file("trip_records.json");
                     if (!jsonFile) throw new Error("trip_records.json がありません");
                     data = JSON.parse(await jsonFile.async("string"));
+                    fieldPackagePhotoSources = new Map((data.records || []).map(rec => [Number(rec.id), rawRecordPickerKey(rec)]));
 
                     // photos/<recordId>_<index>_<filename> を記録IDごとに索引化
                     Object.values(zip.files)
@@ -1270,17 +1297,19 @@ body>header{position:sticky;top:0;z-index:30}
                     data = JSON.parse(await file.text());
                 }
 
+                const updated = data.records.filter(rec => refreshImportedRecord(rec, "field-package")).length;
                 const imported = appendUniqueImportedLogs(fieldRecordsToLogs(data, "field-package"));
                 sortLogs();
                 renderLogs();
 
                 // ZIPを読んだ時点で一度、自動整理まで進める
                 buildEventsFromLogs(false);
+                if (visitReviewEnabled()) rawRecordsDetails.open = false;
                 saveDraft();
 
                 const photoTotal = imported.reduce((sum, r) => sum + (r.photoCount || 0), 0);
                 fieldPackageStatus.textContent =
-                    `${imported.length}件の現場記録を読み込みました` +
+                    `${imported.length}件の現場記録を読み込みました${updated ? ` / ${updated}件を更新` : ""}` +
                     (photoTotal ? `（写真 ${photoTotal}枚）` : "");
                 fieldPackageStatus.className = "text-xs text-green-600 mt-2";
             } catch (e) {
@@ -1637,6 +1666,8 @@ body>header{position:sticky;top:0;z-index:30}
         }
 
         function rawRecordsLikelySameMoment(photoRec, manualRec){
+            // 新版の記録は訪問・作業との関係が明示されているため、時刻の近さで再結合しない。
+            if ([photoRec, manualRec].some(rec => rec.visitId || rec.visitEvent || typeof rec.timeApprox === "boolean")) return false;
             const pd = recordDateFromRaw(photoRec), md = recordDateFromRaw(manualRec);
             if (!pd || !md) return false;
             const gapSec = (md - pd) / 1000;
@@ -1755,6 +1786,25 @@ body>header{position:sticky;top:0;z-index:30}
             return logs.some(log => log.sourceGroupKey === rawRecordPickerKey(rec));
         }
 
+        function newerImportedTarget(rec) {
+            const [uid, second] = recordSourceUids(rec);
+            const updatedAt = Date.parse(rec.updatedAt);
+            if (!uid || second || !Number.isFinite(updatedAt)) return null;
+            return logs.find(log => {
+                if (log.sourceSyncId !== uid || logSourceUids(log).length !== 1) return false;
+                const previous = Date.parse(log.sourceUpdatedAt);
+                return Number.isFinite(previous) ? updatedAt > previous : Boolean(rec.visitId && !log.visitId);
+            }) || null;
+        }
+
+        function refreshImportedRecord(rec, sourceType) {
+            const target = newerImportedTarget(rec);
+            if (!target) return false;
+            const [{ id, ...incoming }] = fieldRecordsToLogs({ records: [rec] }, sourceType);
+            Object.assign(target, incoming, { sourceType: target.sourceType });
+            return true;
+        }
+
         function importedLogFingerprint(log) {
             return JSON.stringify([log.time || "", log.location || "", log.lat ?? null,
                 log.lng ?? null, String(log.task || "").trim(), log.sourceFile || ""]);
@@ -1849,8 +1899,9 @@ body>header{position:sticky;top:0;z-index:30}
 
             rows.forEach(({rec,index,inRange})=>{
                 const key=rawRecordPickerKey(rec,index);
-                const isImported=recordAlreadyImported(rec);
-                const defaultChecked=isImported || (inRange&&!excludedDropboxSyncIds.has(key));
+                const hasUpdate=Boolean(newerImportedTarget(rec));
+                const isImported=!hasUpdate && recordAlreadyImported(rec);
+                const defaultChecked=isImported || (!hasUpdate&&inRange&&!excludedDropboxSyncIds.has(key));
                 const actions=Array.isArray(rec.actions)?rec.actions.join(" / "):"";
                 const photos=Array.isArray(rec.photos)?rec.photos.length:(Number(rec.photoCount)||0);
                 const mergedCount=Array.isArray(rec._mergedUids)?rec._mergedUids.length:1;
@@ -1864,6 +1915,7 @@ body>header{position:sticky;top:0;z-index:30}
                             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
                                 <span class="font-mono text-sm font-bold">${escapeHtml(rec.time||"時刻不明")}</span>
                                 ${isImported?'<span class="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-bold">取込済み</span>':""}
+                                ${hasUpdate?'<span class="text-xs text-amber-800">端末で更新あり（選ぶと元記録を更新）</span>':""}
                                 ${mergedPhotoMemo?'<span class="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold">写真＋メモを統合</span>':""}
                                 ${!inRange?'<span class="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded">日程範囲外</span>':""}
                                 ${photos?`<span class="text-xs text-blue-700">📷 ${photos}枚</span>`:""}
@@ -1871,6 +1923,7 @@ body>header{position:sticky;top:0;z-index:30}
                             ${rec.location?`<div class="text-xs text-gray-600 mt-1">📍 ${escapeHtml(rec.location)}</div>`:""}
                             ${actions?`<div class="text-sm text-gray-800 mt-1">${escapeHtml(actions)}</div>`:""}
                             ${rec.note?`<div class="text-sm text-gray-600 mt-1">メモ：${escapeHtml(rec.note)}</div>`:""}
+                            ${visitWorkDetail(rec).map(line=>`<div class="text-xs text-gray-700 mt-1">${escapeHtml(line)}</div>`).join("")}
                         </div>
                     </div>`;
                 dropboxPickerList.appendChild(label);
@@ -1895,10 +1948,9 @@ body>header{position:sticky;top:0;z-index:30}
                     .map(cb=>[cb.dataset.key,cb.checked])
             );
 
-            const recordsToAdd=pendingDropboxRecords.filter((rec,index)=>{
-                const key=rawRecordPickerKey(rec,index);
-                return !recordAlreadyImported(rec) && checkboxMap.get(key)===true;
-            });
+            const selectedRecords=pendingDropboxRecords.filter((rec,index)=>checkboxMap.get(rawRecordPickerKey(rec,index))===true);
+            const updated=selectedRecords.filter(rec=>refreshImportedRecord(rec,"dropbox")).length;
+            const recordsToAdd=selectedRecords.filter(rec=>!recordAlreadyImported(rec));
 
             // 今回明示的に追加したものは、以前の除外指定があれば解除する。
             recordsToAdd.forEach((rec,index)=>{
@@ -1918,14 +1970,15 @@ body>header{position:sticky;top:0;z-index:30}
             sortLogs();
             renderLogs();
             buildEventsFromLogs(false);
+            if (visitReviewEnabled()) rawRecordsDetails.open = false;
             saveDraft();
 
             const totalDropbox=logs.filter(l=>l.sourceType==="dropbox").length;
             const photoTotal=imported.reduce((sum,r)=>sum+(Number(r.photoCount)||0),0);
             const stamp=new Date().toLocaleString("ja-JP");
-            setDropboxStatus(`反映済み：${stamp} / 今回追加 ${imported.length}件 / 取込済み計 ${totalDropbox}件${photoTotal?` / 今回の写真 ${photoTotal}枚`:""}`,"ok");
-            fieldPackageStatus.textContent=imported.length
-                ? `Dropboxから ${imported.length}件を追加しました。既に取り込んでいた記録はそのまま残っています。`
+            setDropboxStatus(`反映済み：${stamp} / 追加 ${imported.length}件・更新 ${updated}件 / 取込済み計 ${totalDropbox}件${photoTotal?` / 今回の写真 ${photoTotal}枚`:""}`,"ok");
+            fieldPackageStatus.textContent=imported.length||updated
+                ? `Dropboxから ${imported.length}件を追加，${updated}件を更新しました。`
                 : "新しく追加された記録はありません。既存の取り込み記録はそのまま残っています。";
             fieldPackageStatus.className="text-xs text-green-600 mt-2";
             closeDropboxRecordPicker();
@@ -1995,23 +2048,28 @@ body>header{position:sticky;top:0;z-index:30}
                 .sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
         }
         function reportRelevantRawRecords() {
-            if (currentDropboxRawRecords.length) {
-                const eventIds = new Set(events.flatMap(e => e.sourceLogIds || []));
-                const sourceSyncIds = new Set(
-                    logs.filter(l => eventIds.has(l.id) && l.sourceType === "dropbox")
-                        .flatMap(l => Array.isArray(l.sourceSyncIds) && l.sourceSyncIds.length ? l.sourceSyncIds : [l.sourceSyncId])
-                        .filter(Boolean)
-                );
-                if (sourceSyncIds.size) return currentDropboxRawRecords.filter(r => sourceSyncIds.has(r.uid));
-                return structuredClone(currentDropboxRawRecords);
-            }
-            return logs.map(l => ({
+            const fromLog = l => ({
                 uid: l.sourceSyncId || null, time: l.time || "", location: l.location || "",
                 lat: l.lat ?? null, lng: l.lng ?? null, gpsAccuracy: l.gpsAccuracy ?? null,
                 actions: splitTasks(l).filter(t => !/^写真撮影時刻：/.test(t) && t !== "写真記録"),
                 note: "", photoCount: Number(l.photoCount) || 0, photoTimes: l.photoTimes || [],
+                visitId: l.visitId || "", visitEvent: l.visitEvent || "", timeApprox: Boolean(l.timeApprox),
+                outcome: l.outcome || "", issue: l.issue || "", response: l.response || "", result: l.result || "",
                 sourceFile: l.sourceFile || "", sourceType: l.sourceType || "pc"
-            }));
+            });
+            if (reportStyleSelect?.value === "visits") {
+                const sourceIds = new Set(logs.flatMap(logSourceUids));
+                const imported = currentDropboxRawRecords.filter(record => sourceIds.has(String(record.uid)));
+                const importedIds = new Set(imported.map(record => String(record.uid)));
+                return [...structuredClone(imported), ...logs.filter(log => !logSourceUids(log).some(uid => importedIds.has(uid))).map(fromLog)];
+            }
+            if (currentDropboxRawRecords.length) {
+                const eventIds = new Set(events.flatMap(e => e.sourceLogIds || []));
+                const sourceSyncIds = new Set(logs.filter(l => eventIds.has(l.id) && l.sourceType === "dropbox").flatMap(logSourceUids));
+                if (sourceSyncIds.size) return currentDropboxRawRecords.filter(r => sourceSyncIds.has(String(r.uid)));
+                return structuredClone(currentDropboxRawRecords);
+            }
+            return logs.map(fromLog);
         }
         function retainArchivedRawRecords(preferred, supplemental) {
             const key = record => record.uid || JSON.stringify([
@@ -2060,7 +2118,9 @@ body>header{position:sticky;top:0;z-index:30}
 
                 const item = {
                     ...existing, ...trip, id, path, title,
-                    rawRecordCount: rawRecords.length, eventCount: snapshot.events.length
+                    rawRecordCount: rawRecords.length,
+                    eventCount: snapshot.reportStyle === "visits"
+                        ? buildReviewVisits(snapshot.logs, snapshot.visitReview).length : snapshot.events.length
                 };
                 return { id, items: [item, ...items.filter(entry => entry.id !== id)] };
             });
@@ -2103,6 +2163,7 @@ body>header{position:sticky;top:0;z-index:30}
                     rawRecords: reportRelevantRawRecords(),
                     logs: structuredClone(logs),
                     events: structuredClone(events),
+                    visitReview: structuredClone(visitReview),
                     intro: inputIntro.value,
                     learnings: inputLearnings.value,
                     reportText: previewText.value,
@@ -2302,8 +2363,8 @@ body>header{position:sticky;top:0;z-index:30}
             Object.assign(data, {
                 mode: "report", basicFields: a.basicFields || [],
                 logs: a.logs || (a.rawRecords || []).map((r, id) => ({...r, id, task: [...(r.actions || []), r.note || ""].filter(Boolean).join("\n")})),
-                events: a.events || [], learnings: a.learnings || "", subject: a.subject || "",
-                intro: a.intro ?? data.intro, reportStyle: a.reportStyle ?? data.reportStyle,
+                events: a.events || [], visitReview: a.visitReview || {}, learnings: a.learnings || "", subject: a.subject || "",
+                intro: a.intro ?? data.intro, reportStyle: a.reportStyle ?? "prose",
                 subjectUserEdited: a.subjectUserEdited ?? (a.subject ? "1" : ""), memo: "", excludedDropboxSyncIds: [],
                 manualTripDateOverride: false, manualTripDateStart: "", manualTripDateEnd: "",
                 mergeMinutes: a.mergeMinutes || "30", mergeDistance: a.mergeDistance || "500",
@@ -2327,6 +2388,8 @@ body>header{position:sticky;top:0;z-index:30}
             const fields = Array.isArray(a.basicFields) ? a.basicFields : [];
             const raw = Array.isArray(a.rawRecords) ? a.rawRecords : [];
             const evs = Array.isArray(a.events) ? a.events : [];
+            const visitMode = a.reportStyle === "visits";
+            const savedVisits = visitMode ? buildReviewVisits(a.logs || [], newVisitReview(a.visitReview)) : [];
             archiveDetail.innerHTML = `
                 <div class="max-w-5xl mx-auto space-y-4">
                     <div class="bg-white border rounded-xl p-5">
@@ -2356,8 +2419,11 @@ body>header{position:sticky;top:0;z-index:30}
                         <pre class="whitespace-pre-wrap text-sm bg-gray-50 border rounded p-3">${escapeHtml(a.reportText || "")}</pre>
                     </div>
                     <div class="bg-white border rounded-xl p-5">
-                        <h4 class="font-bold text-gray-800 mb-3">整理後イベント</h4>
-                        <div class="space-y-2">${evs.map(e=>`<div class="border rounded p-3">
+                        <h4 class="font-bold text-gray-800 mb-3">${visitMode ? "訪問の流れ" : "整理後イベント"}</h4>
+                        <div class="space-y-2">${visitMode ? savedVisits.map(visit=>`<div class="border rounded p-3 text-sm">
+                            ${visitDateLabel(visit.day)}　${escapeHtml(visitRange(visit))}　<strong>${escapeHtml(visit.name || "場所未入力")}</strong>
+                            <span class="ml-2 text-xs text-gray-500">${visit.records.length}件</span>
+                        </div>`).join("") || '<div class="text-gray-400">なし</div>' : evs.map(e=>`<div class="border rounded p-3">
                             <div class="font-bold text-sm">${escapeHtml(e.date||"")} ${escapeHtml(e.startTime||"")}${e.endTime&&e.endTime!==e.startTime?"～"+escapeHtml(e.endTime):""}　${escapeHtml(eventDisplayLocation(e)||"")}</div>
                             <div class="text-sm mt-1">${escapeHtml(e.prose||"")}</div>
                             ${Number.isFinite(Number(e.lat)) && Number.isFinite(Number(e.lng)) ? `<button onclick='openArchiveCoordinateMap(${JSON.stringify(e.lat)},${JSON.stringify(e.lng)},${JSON.stringify(eventDisplayLocation(e)||"位置情報")})' class="text-xs text-blue-700 mt-2 hover:underline">🗺 地図で確認</button>` : ""}
@@ -2394,12 +2460,13 @@ body>header{position:sticky;top:0;z-index:30}
                 ? `${Number(r.lat).toFixed(6)}, ${Number(r.lng).toFixed(6)}` : "";
             return `<div class="border rounded-lg p-3 bg-gray-50">
                 <div class="flex flex-wrap gap-x-4 gap-y-1 items-center">
-                    <span class="font-mono font-bold text-xs">${escapeHtml(r.time || "")}</span>
+                    <span class="font-mono font-bold text-xs">${escapeHtml(r.time || "")}${r.timeApprox ? "頃" : ""}</span>
                     ${r.location ? `<span class="text-xs">📍 ${escapeHtml(r.location)}</span>` : ""}
                     ${photos.length || r.photoCount ? `<span class="text-xs text-blue-700">📷 ${photos.length || r.photoCount}枚</span>` : ""}
                 </div>
                 ${actions.length ? `<div class="text-sm mt-2">作業：${escapeHtml(actions.join(" / "))}</div>` : ""}
                 ${r.note ? `<div class="text-sm mt-1">メモ：${escapeHtml(r.note)}</div>` : ""}
+                ${visitWorkDetail(r).map(line=>`<div class="text-sm mt-1">${escapeHtml(line)}</div>`).join("")}
                 ${coords ? `<div class="text-[11px] text-gray-500 mt-2">GPS：${escapeHtml(coords)}${r.gpsAccuracy ? " / 精度 約"+escapeHtml(r.gpsAccuracy)+"m" : ""}</div>
                 <button onclick='openArchiveCoordinateMap(${JSON.stringify(r.lat)},${JSON.stringify(r.lng)},${JSON.stringify(r.location||r.time||"位置情報")})' class="text-xs text-blue-700 mt-1 hover:underline">🗺 地図で確認</button>` : ""}
                 ${photos.length ? `<div class="text-[11px] text-blue-700 mt-1">${photos.map(p=>`📷 ${escapeHtml(p.takenAt||"")}　${escapeHtml(p.name||"")}`).join("<br>")}</div>` : ""}
@@ -3296,50 +3363,62 @@ body>header{position:sticky;top:0;z-index:30}
         async function showPackagePhotosForEvent(eventId) {
             const ev = events.find(e => e.id === eventId);
             if (!ev) return;
-
-            packagePhotoContent.innerHTML = "";
             const photoLoc = eventDisplayLocation(ev);
-            packagePhotoTitle.textContent = `${ev.date} ${ev.startTime}${photoLoc ? " / " + photoLoc : ""}`;
-
-            if (!fieldPackageZip) {
-                packagePhotoContent.innerHTML = '<div class="text-gray-500">JSONのみの読み込み、またはページ再読み込み後のため写真本体を参照できません。ZIPを再度読み込んでください。</div>';
-                packagePhotoModal.classList.remove("hidden");
-                packagePhotoModal.classList.add("flex");
+            await showPackagePhotosForLogs(eventSourceLogs(ev), `${ev.date} ${ev.startTime}${photoLoc ? " / " + photoLoc : ""}`);
+        }
+        let packagePhotoSession = 0;
+        async function showPackagePhotosForLogs(relatedLogs, title) {
+            closePackagePhotos();
+            const session = packagePhotoSession;
+            const zip = fieldPackageZip;
+            const entries = new Map();
+            for (const log of relatedLogs) {
+                const identities = new Set([log.sourceGroupKey, ...logSourceUids(log)].filter(Boolean));
+                for (const recordId of log.sourceRecordIds || [log.sourceRecordId]) {
+                    const id = Number(recordId);
+                    if (recordId == null || !identities.has(fieldPackagePhotoSources.get(id))) continue;
+                    for (const item of fieldPackagePhotoIndex.get(id) || []) entries.set(item.path, item);
+                }
+            }
+            packagePhotoTitle.textContent = title;
+            packagePhotoModal.classList.remove("hidden");
+            packagePhotoModal.classList.add("flex");
+            if (!zip || !entries.size) {
+                packagePhotoContent.textContent = "写真本体を表示するには，この記録を含むバックアップZIPを読み込んでください。";
+                const photoMetadata = relatedLogs.flatMap(log => [log.sourceFile, ...(log.photoTimes || [])]).filter(Boolean);
+                if (photoMetadata.length) {
+                    const metadata = document.createElement("div");
+                    metadata.className = "whitespace-pre-wrap break-all text-sm";
+                    metadata.textContent = photoMetadata.join("\n");
+                    packagePhotoContent.appendChild(metadata);
+                }
                 return;
             }
-
-            const relatedLogs = logs.filter(l => ev.sourceLogIds.includes(l.id));
-            const photoEntries = [];
-            relatedLogs.forEach(log => {
-                const recId = log.sourceRecordId;
-                if (recId === null || recId === undefined) return;
-                const items = fieldPackagePhotoIndex.get(Number(recId)) || [];
-                items.forEach(item => photoEntries.push(item));
-            });
-
-            if (!photoEntries.length) {
-                packagePhotoContent.innerHTML = '<div class="text-gray-500">このイベントの写真がZIP内に見つかりません。</div>';
-            } else {
-                for (const item of photoEntries) {
-                    const entry = fieldPackageZip.file(item.path);
+            try {
+                for (const item of entries.values()) {
+                    const entry = zip.file(item.path);
                     if (!entry) continue;
                     const blob = await entry.async("blob");
+                    if (session !== packagePhotoSession) return;
                     const url = URL.createObjectURL(blob);
                     const wrap = document.createElement("div");
                     wrap.className = "border rounded-lg overflow-hidden bg-gray-50";
                     wrap.dataset.objectUrl = url;
-                    wrap.innerHTML = `
-                        <img src="${url}" class="w-full h-64 object-contain bg-black" alt="${escapeHtml(item.name)}">
+                    wrap.innerHTML = `<img src="${url}" class="w-full h-64 object-contain bg-black" alt="${escapeHtml(item.name)}">
                         <div class="p-2 text-xs break-all">${escapeHtml(item.name)}</div>`;
                     packagePhotoContent.appendChild(wrap);
                 }
+            } catch (error) {
+                if (session !== packagePhotoSession) return;
+                console.warn(error);
+                const message = document.createElement("div");
+                message.textContent = "一部の写真を読み込めませんでした。";
+                packagePhotoContent.appendChild(message);
             }
-
-            packagePhotoModal.classList.remove("hidden");
-            packagePhotoModal.classList.add("flex");
         }
 
         function closePackagePhotos() {
+            packagePhotoSession++;
             packagePhotoContent.querySelectorAll("[data-object-url]").forEach(el => {
                 URL.revokeObjectURL(el.dataset.objectUrl);
             });
@@ -3978,6 +4057,7 @@ body>header{position:sticky;top:0;z-index:30}
                 if(field === 'time') sortLogs(); // 時間が手修正されたら再ソート
                 if (events.length) buildEventsFromLogs(false);
                 updatePreview();
+                renderVisitReview();
                 saveDraft();
             }
         }
@@ -4000,6 +4080,7 @@ body>header{position:sticky;top:0;z-index:30}
                 if (rawRecordsCount) rawRecordsCount.textContent = "0件";
                 updateDropboxLogSelectionStatus();
                 updatePreview();
+                renderVisitReview();
                 return;
             }
 
@@ -4074,6 +4155,7 @@ body>header{position:sticky;top:0;z-index:30}
             if (rawRecordsCount) rawRecordsCount.textContent = `${logs.length}件`;
             updateDropboxLogSelectionStatus();
             updatePreview();
+            renderVisitReview();
         }
 
 
@@ -4176,7 +4258,9 @@ body>header{position:sticky;top:0;z-index:30}
 
                 const reportStyle = reportStyleSelect?.value || "prose";
 
-                if (reportStyle === "prose" && events.length > 0) {
+                if (reportStyle === "visits") {
+                    reportText += formatVisitReport();
+                } else if (reportStyle === "prose" && events.length > 0) {
                     const groupedEvents = {};
                     events.forEach(ev => {
                         if (!groupedEvents[ev.date]) groupedEvents[ev.date] = [];
@@ -4420,6 +4504,7 @@ body>header{position:sticky;top:0;z-index:30}
                 logs,
                 logIdCounter,
                 events,
+                visitReview,
                 eventIdCounter,
                 mergeMinutes: mergeMinutesInput ? mergeMinutesInput.value : "30",
                 mergeDistance: mergeDistanceInput ? mergeDistanceInput.value : "500",
@@ -4467,6 +4552,8 @@ body>header{position:sticky;top:0;z-index:30}
                 }
                 if (!raw) return;
                 const data = JSON.parse(raw);
+                visitReview = newVisitReview(data.visitReview);
+                selectedReviewVisit = "";
                 draftArchive = typeof data.archive?.id === "string" ? data.archive : {};
                 currentDropboxRawRecords = [];
                 if (typeof data.intro === "string") inputIntro.value = data.intro;
@@ -4515,7 +4602,8 @@ body>header{position:sticky;top:0;z-index:30}
                 if (Number.isInteger(data.eventIdCounter)) eventIdCounter = data.eventIdCounter;
                 if (data.mergeMinutes !== undefined && mergeMinutesInput) mergeMinutesInput.value = data.mergeMinutes;
                 if (data.mergeDistance !== undefined && mergeDistanceInput) mergeDistanceInput.value = data.mergeDistance;
-                if (typeof data.reportStyle === "string" && reportStyleSelect) reportStyleSelect.value = data.reportStyle;
+                if (reportStyleSelect) reportStyleSelect.value = ["prose", "timeline", "visits"].includes(data.reportStyle)
+                    ? data.reportStyle : "prose";
                 if (typeof data.subject === "string") subjectText.value = data.subject;
                 if (data.subjectUserEdited) subjectText.dataset.userEdited = data.subjectUserEdited;
                 if (typeof data.memo === "string") memoInput.value = data.memo;
@@ -4549,6 +4637,8 @@ body>header{position:sticky;top:0;z-index:30}
             logIdCounter = 0;
             events = [];
             eventIdCounter = 0;
+            visitReview = newVisitReview();
+            selectedReviewVisit = "";
             draftArchive = {};
             currentDropboxRawRecords = [];
             manualTripDateOverride = false;
@@ -4556,9 +4646,10 @@ body>header{position:sticky;top:0;z-index:30}
             manualTripDateEnd = "";
             fieldPackageZip = null;
             fieldPackagePhotoIndex = new Map();
+            fieldPackagePhotoSources = new Map();
             if (mergeMinutesInput) mergeMinutesInput.value = "30";
             if (mergeDistanceInput) mergeDistanceInput.value = "500";
-            if (reportStyleSelect) reportStyleSelect.value = "prose";
+            if (reportStyleSelect) reportStyleSelect.value = "visits";
             inputIntro.value = "技術部、観測センターの皆様\n佐藤です。";
             basicFields = makeDefaultBasicFields();
             basicPresets = JSON.parse(JSON.stringify(DEFAULT_PRESETS));

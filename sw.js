@@ -1,4 +1,4 @@
-const CACHE="eri-field-recorder-v081";
+const CACHE="eri-field-recorder-v082";
 const CORE=["./","./index.html","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
 
 self.addEventListener("install",e=>{

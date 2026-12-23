@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="現場記録">
-<title>出張現場記録 v0.7.10</title>
+<title>出張現場記録 v0.8.0</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
@@ -36,7 +36,7 @@ main{max-width:680px;margin:auto;padding:10px 10px calc(110px + env(safe-area-in
 .action.selected{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700}
 .small-row{display:flex;gap:8px;margin-top:10px}
 .small-row input{min-width:0;flex:1}
-input,textarea{width:100%;border:1px solid #d1d5db;border-radius:12px;padding:11px;background:#fff;outline:none}
+input,textarea,select{width:100%;border:1px solid #d1d5db;border-radius:12px;padding:11px;background:#fff;outline:none}
 textarea{min-height:94px;resize:vertical;font-size:16px}
 input:focus,textarea:focus{border-color:#60a5fa;box-shadow:0 0 0 3px #dbeafe}
 .secondary{border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:10px;padding:9px 12px}
@@ -200,7 +200,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
 <header>
   <div class="header-row">
     <div>
-      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.7.10</span></div>
+      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.0</span></div>
       <div id="clock" class="sub"></div>
     </div>
     <div class="header-actions">
@@ -219,6 +219,18 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
     <button class="secondary" onclick="installApp()">追加</button>
   </div>
 
+  <section class="card" aria-labelledby="visit-heading">
+    <h2 id="visit-heading">訪問先</h2>
+    <label class="field-label" for="location-label">観測点・場所名</label>
+    <input id="location-label" placeholder="例：IBK608" autocomplete="off">
+    <select id="recent-visit-places" aria-label="最近の訪問先" hidden></select>
+    <p id="visit-status" class="meta" role="status"></p>
+    <div class="small-row">
+      <button id="visit-arrive" class="secondary" onclick="recordVisitBoundary('arrival')">到着を記録</button>
+      <button id="visit-leave" class="secondary" onclick="recordVisitBoundary('departure')" disabled>出発を記録</button>
+    </div>
+  </section>
+
   <button class="sheet-btn" style="margin:0 0 10px;text-align:center;color:#1d4ed8" onclick="openPhotoGallery()">🖼 写真一覧を見る</button>
 
   <section class="card" style="background:linear-gradient(180deg,#eff6ff,#fff)">
@@ -227,6 +239,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
       📷 写真を撮る
     </button>
     <div class="meta" style="text-align:center">撮影・選択した時点で、時刻（秒）＋GPS＋写真情報を自動保存。内容はあとから追記できます。</div>
+    <button id="add-work-photo" type="button" class="secondary" onclick="addPhotoToLastWork()" hidden>直前の作業に写真を追加</button>
   </section>
 
   <section class="card">
@@ -237,6 +250,14 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
     <div id="quick-actions" class="action-grid"></div>
     <label class="field-label" for="note">メモ（任意）</label>
     <textarea id="note" style="margin-top:10px" placeholder="必要ならメモ（例：UDだけ応答がおかしい）"></textarea>
+    <label class="field-label" for="work-outcome">作業の結果（任意）</label>
+    <select id="work-outcome"></select>
+    <details id="work-detail" style="margin-top:8px">
+      <summary>異常・対応・結果を記録</summary>
+      <label class="field-label" for="work-issue">異常・症状</label><input id="work-issue" placeholder="例：Hyの値が異常">
+      <label class="field-label" for="work-response">対応</label><input id="work-response" placeholder="例：ケーブルを交換">
+      <label class="field-label" for="work-result">結果・経過</label><input id="work-result" placeholder="例：復旧を確認">
+    </details>
     <button class="manual-button" onclick="createManualRecord()">🔧 作業・メモを記録</button>
     <details style="margin-top:10px">
       <summary style="font-size:12px;color:#1d4ed8;cursor:pointer">作業ボタンを追加・編集</summary>
@@ -248,8 +269,6 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
   <section class="card">
     <div style="display:flex;align-items:center;justify-content:space-between"><h2 style="margin:0">位置</h2><button class="secondary" onclick="startGPS(true)">GPS更新</button></div>
     <div id="gps-detail" class="meta">アプリ起動中に現在地を取得して待機します。</div>
-    <label class="field-label" for="location-label">場所名（任意）</label>
-    <input id="location-label" style="margin-top:8px" placeholder="場所名を任意で入力（例：○○観測点）">
   </section>
 
   <section class="card">
@@ -263,12 +282,23 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
   <div class="sheet">
     <div class="sheet-title"><span>記録を編集・追記</span><button class="ghost" aria-label="閉じる" onclick="closeEdit()">✕</button></div>
     <div id="edit-time" style="font-family:monospace;font-weight:800;margin-bottom:10px"></div>
+    <label class="field-label" for="edit-time-input">記録時刻</label>
+    <input id="edit-time-input" type="datetime-local" step="1">
+    <label class="gallery-select"><input id="edit-time-approx" type="checkbox"> おおよその時刻（頃）</label>
     <label style="font-size:12px;font-weight:700">作業内容</label>
     <div id="edit-actions" class="action-grid" style="margin-top:7px"></div>
     <label style="font-size:12px;font-weight:700;display:block;margin-top:13px" for="edit-note">メモ</label>
     <textarea id="edit-note" style="margin-top:5px"></textarea>
     <label style="font-size:12px;font-weight:700;display:block;margin-top:13px" for="edit-location">場所名</label>
     <input id="edit-location" style="margin-top:5px">
+    <label class="field-label" for="edit-outcome">作業の結果（任意）</label>
+    <select id="edit-outcome"></select>
+    <details id="edit-detail" style="margin-top:8px">
+      <summary>異常・対応・結果を編集</summary>
+      <label class="field-label" for="edit-issue">異常・症状</label><input id="edit-issue">
+      <label class="field-label" for="edit-response">対応</label><input id="edit-response">
+      <label class="field-label" for="edit-result">結果・経過</label><input id="edit-result">
+    </details>
     <div id="edit-photo-meta" class="meta" style="margin-top:10px"></div>
     <label class="sheet-btn" style="display:block;cursor:pointer;text-align:center;color:#1d4ed8">
       <input id="edit-photo-input" type="file" accept="image/*" capture="environment" multiple hidden>📷 この記録に写真を追加
@@ -384,8 +414,11 @@ const LEGACY_KEY="eri_field_recorder_v02";
 const DB_NAME="eri_field_photos_v05";
 const STORE="photos";
 const DEFAULT_ACTIONS=["観測点到着","データ回収","地震計確認","SD交換","バッテリー交換","GPS確認","アンテナ交換","電源確認","移動開始","作業終了"];
+const WORK_OUTCOMES={"":"指定なし",normal:"正常・異常なし",issue:"異常あり",done:"実施",planned:"予定",skipped:"見送り"};
+const WORK_FIELDS=["outcome","issue","response","result"];
 
 let actions=[...DEFAULT_ACTIONS], selectedActions=[], records=[], idCounter=0;
+let activeVisit=null, editingActions=[];
 let latestGPS={lat:null,lng:null,accuracy:null,time:null};
 let gpsWatchId=null, deferredInstall=null, editingId=null;
 
@@ -405,7 +438,7 @@ function tick(){ $("clock").textContent=nowText(true); renderGPS(); }
 setInterval(tick,1000);tick();
 
 function save(){
-  try{localStorage.setItem(STORAGE_KEY,JSON.stringify({actions,selectedActions,records,idCounter,note:note.value,locationLabel:locationLabel.value}))}catch(e){console.warn(e)}
+  try{localStorage.setItem(STORAGE_KEY,JSON.stringify({actions,selectedActions,records,idCounter,note:note.value,locationLabel:locationLabel.value,activeVisit,workDraft:workDetails("work")}))}catch(e){console.warn(e)}
 }
 function load(){
   try{
@@ -415,9 +448,75 @@ function load(){
     if(Array.isArray(d.selectedActions))selectedActions=d.selectedActions;
     if(Array.isArray(d.records))records=d.records.map(migrateRecord);
     if(Number.isInteger(d.idCounter))idCounter=d.idCounter;
+    idCounter=records.reduce((next,record)=>Number.isSafeInteger(record.id)?Math.max(next,record.id+1):next,idCounter);
     if(typeof d.note==="string")note.value=d.note;
     if(typeof d.locationLabel==="string")locationLabel.value=d.locationLabel;
+    if(typeof d.activeVisit?.id==="string")activeVisit=d.activeVisit;
+    writeWorkDetails("work",d.workDraft||{});
   }catch(e){console.warn(e)}
+}
+
+function workDetails(prefix){
+  return Object.fromEntries(WORK_FIELDS.map(field=>[field,$(`${prefix}-${field}`).value.trim()]));
+}
+function writeWorkDetails(prefix,work){
+  for(const field of WORK_FIELDS) $(`${prefix}-${field}`).value=work[field]||"";
+  $(`${prefix}-detail`).open=Boolean(work.issue||work.response||work.result);
+}
+for(const prefix of ["work","edit"]){
+  const select=$(`${prefix}-outcome`);
+  for(const [value,label] of Object.entries(WORK_OUTCOMES)) select.add(new Option(label,value));
+}
+for(const field of WORK_FIELDS) $(`work-${field}`).addEventListener("input",save);
+function renderVisit(){
+  const arrival=activeVisit&&records.find(record=>record.visitId===activeVisit.id&&record.visitEvent==="arrival");
+  const time=arrival?`　${arrival.time.split(" ").at(-1)}${arrival.timeApprox?"頃":""}着`:"";
+  $("visit-status").textContent=activeVisit?`訪問中　${activeVisit.location||"場所名未入力"}${time}`:"到着を記録すると，出発まで場所を引き継ぎます．";
+  $("visit-arrive").disabled=Boolean(activeVisit);
+  $("visit-leave").disabled=!activeVisit;
+  locationLabel.readOnly=Boolean(activeVisit);
+  const recent=[...new Set(records.slice().reverse().map(record=>record.location).filter(Boolean))].slice(0,30);
+  const picker=$("recent-visit-places");
+  picker.replaceChildren(new Option("最近の訪問先から選ぶ",""),...recent.map(place=>new Option(place)));
+  picker.hidden=Boolean(activeVisit)||!recent.length;
+  $("add-work-photo").hidden=!lastWorkInVisit();
+}
+$("recent-visit-places").addEventListener("change",event=>{
+  if(event.target.value)locationLabel.value=event.target.value;
+  event.target.value="";
+  save();
+});
+function lastWorkInVisit(){
+  return activeVisit&&records.findLast(record=>record.visitId===activeVisit.id&&!record.visitEvent&&
+    (record.actions.length||record.note||WORK_FIELDS.some(field=>record[field])));
+}
+function addPhotoToLastWork(){
+  const record=lastWorkInVisit();
+  if(!record)return;
+  openEdit(record.id);
+  editPhotoInput.click();
+}
+function recordIdentity(){return crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${Math.random().toString(36).slice(2)}`}
+function recordContext(){
+  return {location:activeVisit?.location??locationLabel.value.trim(),visitId:activeVisit?.id||"",...currentGpsSnapshot()};
+}
+function newFieldRecord(time,context){
+  const now=new Date().toISOString();
+  return {id:idCounter++,uid:recordIdentity(),createdAt:now,updatedAt:now,time,timeApprox:false,...context,actions:[],note:"",photos:[]};
+}
+function recordVisitBoundary(boundary){
+  if((boundary==="arrival")===Boolean(activeVisit))return;
+  if(boundary==="arrival")activeVisit={id:recordIdentity(),location:locationLabel.value.trim()};
+  const record=newFieldRecord(nowText(true),recordContext());
+  record.visitEvent=boundary;
+  record.actions=[boundary==="arrival"?"観測点到着":"出発"];
+  records.push(record);
+  if(boundary==="departure"){
+    activeVisit=null;
+    locationLabel.value="";
+  }
+  save();markDropboxDirty();renderRecords();scheduleDropboxSync();
+  toast(boundary==="arrival"?"到着を記録しました":"出発を記録しました");
 }
 
 function renderActions(){
@@ -435,12 +534,19 @@ function resetActions(){if(confirm("作業ボタンを標準状態に戻しま�
 
 function currentGpsSnapshot(){const age=gpsAge(),ok=latestGPS.lat!==null&&age<5*60*1000;return ok?{lat:latestGPS.lat,lng:latestGPS.lng,gpsAccuracy:latestGPS.accuracy,gpsAgeSec:Math.round(age/1000)}:{lat:null,lng:null,gpsAccuracy:null,gpsAgeSec:null}}
 function exifMeta(file){return new Promise(resolve=>{const fallback=file.lastModified?new Date(file.lastModified):new Date();const finish=d=>resolve({name:file.name||"photo.jpg",takenAt:`${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}:${String(d.getSeconds()).padStart(2,"0")}`});if(typeof EXIF==="undefined"){finish(fallback);return}try{EXIF.getData(file,function(){finish(parseExifDate(EXIF.getTag(this,"DateTimeOriginal"))||parseExifDate(EXIF.getTag(this,"DateTimeDigitized"))||fallback)})}catch(e){finish(fallback)}})}
-photoInput.addEventListener("change",async e=>{const files=[...(e.target.files||[])].filter(f=>f.type.startsWith("image/"));e.target.value="";for(const f of files)await createPhotoRecord(f)});
-async function createPhotoRecord(file){
-  const meta=await exifMeta(file),id=idCounter++,gps=currentGpsSnapshot(),iso=new Date().toISOString();
-  const rec={id,uid:crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${id}`,createdAt:iso,updatedAt:iso,time:meta.takenAt,location:locationLabel.value.trim(),...gps,actions:[],note:"",photos:[meta],photoCount:1,photoNames:[meta.name],kind:"photo"};
+photoInput.addEventListener("change",async e=>{
+  const files=[...(e.target.files||[])].filter(file=>file.type.startsWith("image/"));
+  const context=recordContext();
+  e.target.value="";
+  try{for(const file of files) await createPhotoRecord(file,context)}
+  catch(error){console.warn(error);toast("写真を保存できませんでした。もう一度追加してください。")}
+});
+async function createPhotoRecord(file,context=recordContext()){
+  const meta=await exifMeta(file);
+  const rec=newFieldRecord(meta.takenAt,context);
+  rec.photos=[meta];
+  await storePhotos(rec.id,[file]);
   records.push(rec);
-  try{await storePhotos(id,[file])}catch(e){console.warn(e)}
   save();markDropboxDirty();renderRecords();scheduleDropboxSync();
   if(navigator.vibrate)navigator.vibrate(60);
   toast(`📷 ${meta.takenAt.split(" ").pop()} を記録`);
@@ -473,34 +579,85 @@ async function photosFor(recordId){const db=await openDB();const rows=await new 
 async function deletePhotos(recordId){try{const rows=await photosFor(recordId);if(!rows.length)return;const db=await openDB();await new Promise((res,rej)=>{const tx=db.transaction(STORE,"readwrite"),s=tx.objectStore(STORE);rows.forEach(r=>s.delete(r.id));tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});db.close()}catch(e){console.warn(e)}}
 async function clearPhotoDB(){try{const db=await openDB();await new Promise((res,rej)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).clear();tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});db.close()}catch(e){}}
 
-async function createManualRecord(){
-  const memo=note.value.trim();if(!selectedActions.length&&!memo){alert("作業内容かメモを入力してください。");return}
-  const id=idCounter++,gps=currentGpsSnapshot();
-  const iso=new Date().toISOString();
-  records.push({id,uid:crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${id}`,createdAt:iso,updatedAt:iso,time:nowText(true),location:locationLabel.value.trim(),...gps,actions:[...selectedActions],note:memo,photos:[],photoCount:0,photoNames:[],kind:"manual"});
-  selectedActions=[];note.value="";renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();if(navigator.vibrate)navigator.vibrate(50);
+function createManualRecord(){
+  const memo=note.value.trim(),work=workDetails("work");
+  if(!selectedActions.length&&!memo&&!Object.values(work).some(Boolean)){alert("作業内容かメモを入力してください。");return}
+  records.push({...newFieldRecord(nowText(true),recordContext()),actions:[...selectedActions],note:memo,...work});
+  selectedActions=[];note.value="";writeWorkDetails("work",{});
+  renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();if(navigator.vibrate)navigator.vibrate(50);
 }
-function recordKind(r){const hasPhoto=(r.photos?.length||r.photoCount)>0,hasText=(r.actions?.length||0)>0||Boolean(r.note);return hasPhoto&&hasText?"mixed":hasPhoto?"photo":"manual"}
+function recordKind(r){const hasPhoto=(r.photos?.length||r.photoCount)>0,hasText=(r.actions?.length||0)>0||Boolean(r.note)||WORK_FIELDS.some(field=>r[field]);return hasPhoto&&hasText?"mixed":hasPhoto?"photo":"manual"}
 function renderRecords(){
+  renderVisit();
   recordCount.textContent=`${records.length}件`;recordsEl.innerHTML="";
   if(!records.length){recordsEl.innerHTML='<div class="meta" style="text-align:center;padding:20px">まだ記録がありません。</div>';return}
   [...records].sort((a,b)=>String(b.time).localeCompare(String(a.time))).slice(0,40).forEach(r=>{
-    const items=[...(r.actions||[]),...(r.note?[r.note]:[])],place=r.location||(r.lat!==null&&r.lat!==undefined?`${Number(r.lat).toFixed(6)}, ${Number(r.lng).toFixed(6)}`:"場所未取得"),photos=Array.isArray(r.photos)?r.photos:[];
+    const items=[...(r.actions||[]),r.note,r.outcome&&WORK_OUTCOMES[r.outcome],r.issue,r.response,r.result].filter(Boolean),place=r.location||(r.lat!==null&&r.lat!==undefined?`${Number(r.lat).toFixed(6)}, ${Number(r.lng).toFixed(6)}`:"場所未取得"),photos=Array.isArray(r.photos)?r.photos:[];
     const kind=recordKind(r),badge=kind==="photo"?'<span class="badge badge-photo">写真のみ</span>':kind==="mixed"?'<span class="badge badge-mixed">追記済み</span>':"";
     const d=document.createElement("div");d.className=`log ${kind==="photo"?"photo-only":kind==="mixed"?"mixed":""}`;d.innerHTML=`
-      <div class="log-head"><div><span class="log-time">${esc(r.time)}</span>${badge}</div></div>
+      <div class="log-head"><div><span class="log-time">${esc(r.time)}${r.timeApprox?"頃":""}</span>${badge}</div></div>
       <div class="log-place">📍 ${esc(place)}</div>
       ${items.length?`<div class="log-task">${items.map(x=>`<div>・${esc(x)}</div>`).join("")}</div>`:""}
       ${photos.length?`<div class="photo-times">📷 ${photos.length}枚　${photos.map(p=>esc((p.takenAt||"").split(" ").pop())).join(" / ")}</div>`:""}
       <div class="log-actions">${photos.length?`<button class="mini" onclick="showPhotos(${r.id})">写真を見る</button>`:""}<button class="mini" onclick="openEdit(${r.id})">編集・追記</button></div>`;recordsEl.appendChild(d);
   });
 }
-function renderEditActions(rec){editActionsEl.innerHTML="";actions.forEach(a=>{const selected=rec.actions.includes(a),b=document.createElement("button");b.className="action"+(selected?" selected":"");b.textContent=a;b.onclick=()=>{rec.actions=selected?rec.actions.filter(x=>x!==a):[...rec.actions,a];renderEditActions(rec)};editActionsEl.appendChild(b)})}
-function openEdit(id){const rec=records.find(r=>r.id===id);if(!rec)return;editingId=id;$("edit-time").textContent=rec.time;editNote.value=rec.note||"";editLocation.value=rec.location||"";renderEditActions(rec);renderEditPhotoMeta(rec);editMenu.classList.add("open")}
+function renderEditActions(){
+  editActionsEl.replaceChildren();
+  for(const action of new Set([...actions,...editingActions])){
+    const button=document.createElement("button"),selected=editingActions.includes(action);
+    button.className="action"+(selected?" selected":"");button.textContent=action;
+    button.onclick=()=>{
+      editingActions=selected?editingActions.filter(value=>value!==action):[...editingActions,action];
+      renderEditActions();
+    };
+    editActionsEl.appendChild(button);
+  }
+}
+function openEdit(id){
+  const rec=records.find(r=>r.id===id);if(!rec)return;
+  editingId=id;editingActions=[...rec.actions];
+  $("edit-time").textContent=rec.time;
+  $("edit-time-input").value=rec.time.replaceAll("/","-").replace(" ","T");
+  $("edit-time-approx").checked=Boolean(rec.timeApprox);
+  editNote.value=rec.note||"";editLocation.value=rec.location||"";
+  writeWorkDetails("edit",rec);renderEditActions();renderEditPhotoMeta(rec);editMenu.classList.add("open");
+}
 function closeEdit(){editingId=null;editMenu.classList.remove("open")}
 function renderEditPhotoMeta(rec){const ps=Array.isArray(rec.photos)?rec.photos:[];editPhotoMeta.innerHTML=ps.length?`📷 ${ps.length}枚<br>${ps.map(p=>`${esc(p.takenAt||"")}　${esc(p.name||"")}`).join("<br>")}`:"写真なし"}
-function saveEdit(){const rec=records.find(r=>r.id===editingId);if(!rec)return;rec.note=editNote.value.trim();rec.location=editLocation.value.trim();rec.kind=recordKind(rec);rec.updatedAt=new Date().toISOString();save();markDropboxDirty();renderRecords();closeEdit();scheduleDropboxSync()}
-editPhotoInput.addEventListener("change",async e=>{const rec=records.find(r=>r.id===editingId),files=[...(e.target.files||[])].filter(f=>f.type.startsWith("image/"));e.target.value="";if(!rec||!files.length)return;if(!Array.isArray(rec.photos))rec.photos=[];for(const file of files){const meta=await exifMeta(file);rec.photos.push(meta);await storePhotos(rec.id,[file])}rec.photoCount=rec.photos.length;rec.photoNames=rec.photos.map(p=>p.name);rec.updatedAt=new Date().toISOString();save();markDropboxDirty();renderRecords();renderEditPhotoMeta(rec);scheduleDropboxSync()});
+function saveEdit(){
+  const rec=records.find(r=>r.id===editingId);if(!rec)return;
+  const timeInput=$("edit-time-input");
+  if(!timeInput.reportValidity())return;
+  const time=timeInput.value.replaceAll("-","/").replace("T"," ");
+  const location=editLocation.value.trim(),updatedAt=new Date().toISOString();
+  if(rec.visitEvent==="arrival"&&rec.visitId&&location!==rec.location){
+    for(const related of records.filter(r=>r.visitId===rec.visitId&&r.location===rec.location)){
+      related.location=location;related.updatedAt=updatedAt;
+    }
+    if(activeVisit?.id===rec.visitId){activeVisit.location=location;locationLabel.value=location}
+  }
+  Object.assign(rec,workDetails("edit"),{time:time||rec.time,timeApprox:$("edit-time-approx").checked,
+    location,note:editNote.value.trim(),actions:[...editingActions],updatedAt});
+  rec.kind=recordKind(rec);
+  save();markDropboxDirty();renderRecords();closeEdit();scheduleDropboxSync();
+}
+editPhotoInput.addEventListener("change",async e=>{
+  const rec=records.find(r=>r.id===editingId),files=[...(e.target.files||[])].filter(file=>file.type.startsWith("image/"));
+  e.target.value="";
+  if(!rec||!files.length)return;
+  try{
+    const metadata=await Promise.all(files.map(exifMeta));
+    if(!records.includes(rec))return;
+    await storePhotos(rec.id,files);
+    if(!records.includes(rec))return;
+    rec.photos.push(...metadata);
+    rec.photoCount=rec.photos.length;rec.photoNames=rec.photos.map(photo=>photo.name);
+    rec.updatedAt=new Date().toISOString();
+    save();markDropboxDirty();renderRecords();scheduleDropboxSync();
+    if(editingId===rec.id)renderEditPhotoMeta(rec);
+  }catch(error){console.warn(error);toast("写真を保存できませんでした。もう一度追加してください。")}
+});
 async function deleteEditingRecord(){if(editingId===null||!confirm("この記録を削除しますか？"))return;const id=editingId;records=records.filter(r=>r.id!==id);await deletePhotos(id);save();markDropboxDirty();renderRecords();closeEdit();scheduleDropboxSync()}
 // Export copies only; IndexedDB originals remain unchanged.
 let photoModalSession=0;
@@ -937,6 +1094,9 @@ function packageData(){
       id:r.id,uid:r.uid,createdAt:r.createdAt,updatedAt:r.updatedAt||r.createdAt||null,
       time:r.time,location:r.location||"",lat:r.lat??null,lng:r.lng??null,gpsAccuracy:r.gpsAccuracy??null,gpsAgeSec:r.gpsAgeSec??null,
       actions:Array.isArray(r.actions)?r.actions:[],note:r.note||"",
+      visitId:r.visitId||"",visitEvent:r.visitEvent||"",
+      ...(typeof r.timeApprox==="boolean"?{timeApprox:r.timeApprox}:{}),
+      ...Object.fromEntries(WORK_FIELDS.map(field=>[field,r[field]||""])),
       photos:(Array.isArray(r.photos)?r.photos:[]).map(p=>({name:p.name||"",takenAt:p.takenAt||r.time||""})),
       photoCount:Array.isArray(r.photos)?r.photos.length:(Number(r.photoCount)||0),
       photoNames:Array.isArray(r.photos)?r.photos.map(p=>p.name||""):(Array.isArray(r.photoNames)?r.photoNames:[]),
@@ -963,11 +1123,11 @@ importPackageInput.addEventListener("change",async e=>{
     if(!confirm(`${data.records.length}件を読み込み、現在の記録を置き換えますか？`))return;
     await clearPhotoDB();records=data.records;actions=Array.isArray(data.actions)?data.actions:[...DEFAULT_ACTIONS];idCounter=records.reduce((m,r)=>Math.max(m,Number(r.id)||0),-1)+1;
     if(zip){for(const pf of Object.values(zip.files).filter(x=>!x.dir&&x.name.startsWith("photos/"))){const base=pf.name.split("/").pop(),m=base.match(/^(\d+)_\d+_(.*)$/);if(!m)continue;const rid=Number(m[1]),name=m[2],blob=await pf.async("blob");await storePhotos(rid,[new File([blob],name,{type:blob.type||"image/jpeg"})])}}
-    selectedActions=[];renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();closeDataMenu();
+    activeVisit=null;selectedActions=[];renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();closeDataMenu();
   }catch(err){console.error(err);alert("読み込みに失敗しました。")}
   e.target.value="";
 });
-async function clearAllData(){if(!confirm("全記録とアプリ内写真を削除しますか？"))return;records=[];idCounter=0;selectedActions=[];note.value="";locationLabel.value="";await clearPhotoDB();renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();closeDataMenu()}
+async function clearAllData(){if(!confirm("全記録とアプリ内写真を削除しますか？"))return;records=[];idCounter=0;activeVisit=null;selectedActions=[];note.value="";locationLabel.value="";writeWorkDetails("work",{});await clearPhotoDB();renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();closeDataMenu()}
 
 
 // ---------- Dropbox同期（写真本体は送信しない） ----------
@@ -978,7 +1138,7 @@ const DROPBOX_ACCESS_KEY="eri_dropbox_access_token";
 const DROPBOX_REFRESH_KEY="eri_dropbox_refresh_token";
 const DROPBOX_EXPIRES_KEY="eri_dropbox_expires_at";
 const DROPBOX_DIRTY_KEY="eri_dropbox_dirty";
-let dropboxSyncTimer=null,dropboxSyncing=false;
+let dropboxSyncTimer=null,dropboxSyncing=false,recordRevision=0;
 
 function dropboxRedirectUri(){
   let p=location.pathname;
@@ -994,7 +1154,7 @@ function setDropboxStatus(msg,kind=""){
 }
 function dropboxConnected(){return Boolean(localStorage.getItem(DROPBOX_REFRESH_KEY)||localStorage.getItem(DROPBOX_ACCESS_KEY))}
 function dropboxDirty(){return localStorage.getItem(DROPBOX_DIRTY_KEY)==="1"}
-function markDropboxDirty(){localStorage.setItem(DROPBOX_DIRTY_KEY,"1");renderDropboxChip()}
+function markDropboxDirty(){recordRevision++;localStorage.setItem(DROPBOX_DIRTY_KEY,"1");renderDropboxChip()}
 function clearDropboxDirty(){localStorage.setItem(DROPBOX_DIRTY_KEY,"0");renderDropboxChip()}
 function renderDropboxChip(){
   if(!dropboxChip)return;
@@ -1173,8 +1333,10 @@ async function syncDropboxNow(showMessage=false){
     return;
   }
   dropboxSyncing=true;renderDropboxChip();setDropboxStatus("Dropboxへ同期中…");
+  let syncedRevision=recordRevision;
   try{
     const token=await getDropboxAccessToken();
+    syncedRevision=recordRevision;
     const current=packageData();
     // 今回の出張用スナップショットは従来どおり保存
     await uploadDropboxJson(token,current);
@@ -1182,14 +1344,18 @@ async function syncDropboxNow(showMessage=false){
     const oldMaster=await downloadDropboxJsonFile(token,DROPBOX_MASTER_FILE,true);
     const master=mergeMasterRecords(oldMaster,current);
     await uploadDropboxJsonPath(token,DROPBOX_MASTER_FILE,master);
-    clearDropboxDirty();
+    const pending=syncedRevision!==recordRevision;
+    if(!pending)clearDropboxDirty();
     const t=nowText(true);
     localStorage.setItem("eri_dropbox_last_sync",t);
-    setDropboxStatus(`同期済み：${t} / 今回 ${records.length}件・保管庫 ${master.records.length}件`,"ok");
-    if(showMessage)toast("☁ Dropbox同期完了");
+    setDropboxStatus(pending?"追加した記録を続けて同期します。":`同期済み：${t} / 今回 ${current.records.length}件・保管庫 ${master.records.length}件`,pending?"":"ok");
+    if(showMessage&&!pending)toast("☁ Dropbox同期完了");
   }catch(e){
-    console.error(e);markDropboxDirty();setDropboxStatus(`同期失敗：${e.message||e}`,"bad");
-  }finally{dropboxSyncing=false;renderDropboxChip()}
+    console.error(e);localStorage.setItem(DROPBOX_DIRTY_KEY,"1");setDropboxStatus(`同期失敗：${e.message||e}`,"bad");
+  }finally{
+    dropboxSyncing=false;renderDropboxChip();
+    if(syncedRevision!==recordRevision)scheduleDropboxSync();
+  }
 }
 function scheduleDropboxSync(){
   clearTimeout(dropboxSyncTimer);
