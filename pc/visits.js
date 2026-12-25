@@ -1,6 +1,7 @@
 const VISIT_OUTCOMES = {
     normal: "異常なし", issue: "異常あり", done: "実施", planned: "予定", skipped: "見送り"
 };
+const TRIP_BOUNDARY_LABELS = new Map([["trip-start", "出張開始"], ["trip-end", "出張終了"]]);
 const visitReviewRoot = document.getElementById("visit-review");
 let visitReview = newVisitReview();
 let selectedReviewVisit = "";
@@ -59,22 +60,28 @@ function buildReviewVisits(sourceLogs = logs, review = visitReview) {
         const day = visitRecordDate(log);
         const place = visitPlace(log);
         const boundary = visitRecordBoundary(log);
+        const tripLabel = TRIP_BOUNDARY_LABELS.get(boundary);
         const explicitGroup = log.visitId ? `visit:${log.visitId}` : "";
         const followsLegacy = legacyGroup?.day === day && legacyGroup?.place === place &&
             Boolean(day) && boundary !== "arrival" && (Boolean(place) || nearbyLegacyRecord(log, legacyGroup));
-        const group = review.groups[log.id] || explicitGroup ||
-            (followsLegacy ? legacyGroup.group : `record:${log.id}`);
+        const group = tripLabel ? `trip:${log.id}` :
+            review.groups[log.id] || explicitGroup || (followsLegacy ? legacyGroup.group : `record:${log.id}`);
         const key = `${day || "unknown"}/${group}`;
-        if (!groups.has(key)) groups.set(key, { key, day, group, records: [] });
+        if (!groups.has(key)) groups.set(key, { key, day, group, tripLabel, records: [] });
         groups.get(key).records.push(log);
-        legacyGroup = explicitGroup || boundary === "departure" ? undefined : {
+        legacyGroup = tripLabel || explicitGroup || boundary === "departure" ? undefined : {
             day, place, group, anchor: followsLegacy ? legacyGroup.anchor : log, last: log
         };
     }
     return [...groups.values()].map(visit => ({
         ...visit,
-        name: review.names[visit.key] || visit.records.map(visitPlace).find(Boolean) || ""
+        name: review.names[visit.key] ?? (visit.records.map(visitPlace).find(Boolean) || "")
     }));
+}
+
+function visitTitle(visit) {
+    if (visit.tripLabel) return visit.name ? `${visit.tripLabel}（${visit.name}）` : visit.tripLabel;
+    return visit.name || "場所未入力";
 }
 
 function visitDateLabel(day) {
@@ -100,7 +107,8 @@ function visitWorkDetail(log) {
 
 function visitDefaultText(log) {
     const boundary = visitRecordBoundary(log);
-    const summary = boundary === "arrival" ? ["到着"] : boundary === "departure" ? ["出発"] : [];
+    const tripLabel = TRIP_BOUNDARY_LABELS.get(boundary);
+    const summary = tripLabel ? [tripLabel] : boundary === "arrival" ? ["到着"] : boundary === "departure" ? ["出発"] : [];
     // 予定や見送りの作業名を「交換した」などの完了表現に変換しない。
     const pending = log.outcome === "planned" || log.outcome === "skipped";
     const tasks = splitTasks(log)
@@ -115,20 +123,20 @@ function isStandaloneDeparture(visit) {
     return Boolean(visit.name && visit.records.length === 1 && visitRecordBoundary(visit.records[0]) === "departure");
 }
 
-function visitRecordOutput(log, standaloneDeparture) {
+function visitRecordOutput(log, standalone) {
     const edited = visitReview.records[log.id] || {};
     const text = edited.text ?? visitDefaultText(log);
     const boundary = visitRecordBoundary(log);
     return {
         text,
-        include: edited.include ?? Boolean(text && (standaloneDeparture || !boundary)),
-        time: edited.time ?? Boolean(standaloneDeparture || (log.keepReportTime && !boundary))
+        include: edited.include ?? Boolean(text && (standalone || !boundary)),
+        time: edited.time ?? Boolean(standalone || (log.keepReportTime && !boundary))
     };
 }
 
 function visitWarnings(visit) {
     const warnings = [];
-    if (!visit.name) warnings.push("訪問先の名前を確認");
+    if (!visit.name && !visit.tripLabel) warnings.push("訪問先の名前を確認");
     if (visit.records.some(record => !visitRecordDate(record))) warnings.push("日時が読み取れない記録あり");
     if (new Set(visit.records.map(visitPlace).filter(Boolean)).size > 1) warnings.push("複数の場所名があるため訪問先を確認");
     const arrivals = visit.records.filter(log => log.visitEvent === "arrival");
@@ -145,6 +153,7 @@ function visitWarnings(visit) {
 }
 
 function visitBoundarySummary(visit) {
+    if (visit.tripLabel) return `${visit.tripLabel} ${visitRange(visit)}`;
     const arrival = visit.records.find(log => visitRecordBoundary(log) === "arrival");
     const departure = visit.records.findLast(log => visitRecordBoundary(log) === "departure");
     if (isStandaloneDeparture(visit)) return `出発 ${visitTime(departure) || "時刻不明"}`;
@@ -159,15 +168,18 @@ function formatVisitReport() {
     const days = new Map();
     for (const visit of buildReviewVisits()) {
         const standaloneDeparture = isStandaloneDeparture(visit);
+        const standalone = Boolean(visit.tripLabel) || standaloneDeparture;
         const lines = [];
-        let departureHeading = false;
+        let standaloneHeading = Boolean(visit.tripLabel);
         for (const log of visit.records) {
-            const output = visitRecordOutput(log, standaloneDeparture);
+            const output = visitRecordOutput(log, standalone);
             if (!output.include || !output.text.trim()) continue;
             const fragments = output.text.trim().split("\n");
-            if (standaloneDeparture && fragments[0] === "出発") {
+            if (visit.tripLabel && fragments[0] === visit.tripLabel) {
+                fragments[0] = visitTitle(visit);
+            } else if (standaloneDeparture && fragments[0] === "出発") {
                 fragments[0] = reportHeadingPlace(visit.name, ["出発"]);
-                departureHeading = true;
+                standaloneHeading = true;
             }
             const time = output.time && visitTime(log);
             if (time) fragments[0] = `${time}　${fragments[0]}`;
@@ -176,7 +188,7 @@ function formatVisitReport() {
         if (!lines.length) continue;
         const name = visit.name || "場所未入力";
         let body;
-        if (departureHeading) {
+        if (standaloneHeading) {
             const [heading, ...details] = lines[0];
             body = [heading, ...details.map(line => `　${line}`)].join("\n");
         } else if (lines.length === 1 && lines[0].length === 1) {
@@ -193,8 +205,8 @@ function formatVisitReport() {
         `【出張内容】\n${content || "（本文に載せる記録がありません）"}\n`;
 }
 
-function renderReviewRecord(log, index, standaloneDeparture) {
-    const output = visitRecordOutput(log, standaloneDeparture);
+function renderReviewRecord(log, index, standalone) {
+    const output = visitRecordOutput(log, standalone);
     const original = [String(log.task || "").trim(), ...visitWorkDetail(log)].filter(Boolean).join("\n");
     const id = escapeHtml(log.id);
     const caption = visitTime(log, true) || "時刻不明";
@@ -241,7 +253,7 @@ function renderVisitReview() {
         return `${date}<button type="button" data-visit="${escapeHtml(visit.key)}" aria-pressed="${chosen}"
             class="mt-1 block w-full rounded-lg border px-3 py-2 text-left text-sm ${chosen ? "border-indigo-500 bg-indigo-50" : "bg-white"}">
             <span class="block text-xs ${chosen ? "text-blue-100" : "text-gray-500"}">${escapeHtml(visitRange(visit))}</span>
-            <strong>${escapeHtml(visit.name || "場所未入力")}</strong>
+            <strong>${escapeHtml(visitTitle(visit))}</strong>
             ${warnings ? `<span class="ml-2 text-xs ${chosen ? "text-amber-100" : "text-amber-800"}">要確認 ${warnings}件</span>` : ""}</button>`;
     }).join("");
     const detail = document.getElementById("visit-detail");
@@ -250,11 +262,13 @@ function renderVisitReview() {
         return;
     }
     const warnings = visitWarnings(selected);
-    const sameDay = visits.filter(visit => visit !== selected && visit.day === selected.day);
+    const standalone = Boolean(selected.tripLabel) || isStandaloneDeparture(selected);
+    const sameDay = selected.tripLabel ? [] :
+        visits.filter(visit => visit !== selected && !visit.tripLabel && visit.day === selected.day);
     detail.innerHTML = `
         <div class="flex flex-wrap items-end gap-2">
-            <label class="flex-1 text-xs font-bold text-gray-600">訪問先の表示名
-                <input id="review-visit-name" class="block w-full rounded border p-2 text-sm" value="${escapeHtml(selected.name)}" placeholder="観測点・場所名">
+            <label class="flex-1 text-xs font-bold text-gray-600">${selected.tripLabel ? "場所名（任意）" : "訪問先の表示名"}
+                <input id="review-visit-name" class="block w-full rounded border p-2 text-sm" value="${escapeHtml(selected.name)}">
             </label>
             ${sameDay.length ? `<label class="text-xs font-bold text-gray-600">同日の訪問と結合
                 <select id="review-merge-visit" class="block rounded border p-2 text-sm">
@@ -265,7 +279,7 @@ function renderVisitReview() {
         <p class="text-xs text-gray-600">${escapeHtml(visitBoundarySummary(selected))}</p>
         ${warnings.length ? `<ul aria-label="確認が必要な箇所" class="list-disc rounded-lg bg-amber-50 py-2 pl-7 text-xs text-amber-900">
             ${warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>` : ""}
-        ${selected.records.map((log, index) => renderReviewRecord(log, index, isStandaloneDeparture(selected))).join("")}`;
+        ${selected.records.map((log, index) => renderReviewRecord(log, index, standalone)).join("")}`;
 }
 
 function saveVisitReview(refresh = false) {

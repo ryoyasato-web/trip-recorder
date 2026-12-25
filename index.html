@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="現場記録">
-<title>出張現場記録 v0.8.2</title>
+<title>出張現場記録 v0.8.3</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
@@ -36,6 +36,7 @@ main{max-width:680px;margin:auto;padding:10px 10px calc(110px + env(safe-area-in
 .action.selected{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700}
 .small-row{display:flex;gap:8px;margin-top:10px}
 .small-row input{min-width:0;flex:1}
+.boundary-row button{flex:1}
 input,textarea,select{width:100%;border:1px solid #d1d5db;border-radius:12px;padding:11px;background:#fff;outline:none}
 textarea{min-height:94px;resize:vertical;font-size:16px}
 input:focus,textarea:focus{border-color:#60a5fa;box-shadow:0 0 0 3px #dbeafe}
@@ -200,7 +201,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
 <header>
   <div class="header-row">
     <div>
-      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.2</span></div>
+      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.3</span></div>
       <div id="clock" class="sub"></div>
     </div>
     <div class="header-actions">
@@ -220,18 +221,21 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
   </div>
 
   <section class="card" aria-labelledby="visit-heading">
-    <h2 id="visit-heading">到着・出発</h2>
-    <div class="small-row">
-      <button id="visit-arrive" class="secondary" onclick="recordVisitBoundary('arrival')">到着を記録</button>
-      <button id="visit-leave" class="secondary" onclick="recordVisitBoundary('departure')">出発を記録</button>
+    <h2 id="visit-heading">時刻の記録</h2>
+    <div class="small-row boundary-row">
+      <button type="button" class="secondary" onclick="recordBoundary('trip-start')">出張開始</button>
+      <button type="button" class="secondary" onclick="recordBoundary('trip-end')">出張終了</button>
     </div>
-    <button type="button" class="ghost" onclick="recordVisitBoundary('departure', '地震研')">地震研から出発</button>
+    <div class="small-row boundary-row">
+      <button type="button" id="visit-arrive" class="secondary" onclick="recordBoundary('arrival')">到着を記録</button>
+      <button type="button" id="visit-leave" class="secondary" onclick="recordBoundary('departure')">出発を記録</button>
+    </div>
     <p id="visit-status" class="meta" role="status"></p>
     <button id="visit-place-suggestion" type="button" class="secondary" hidden></button>
     <details id="visit-place-details" style="margin-top:8px">
       <summary>場所名を付ける（任意）</summary>
       <form id="visit-place-form" class="small-row">
-        <input id="location-label" aria-label="観測点・場所名" placeholder="例：IBK608" autocomplete="off">
+        <input id="location-label" aria-label="観測点・場所名" autocomplete="off">
         <button type="submit" class="secondary">場所名を保存</button>
       </form>
       <select id="recent-visit-places" aria-label="最近の訪問先" hidden></select>
@@ -256,19 +260,20 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
     </div>
     <div id="quick-actions" class="action-grid"></div>
     <label class="field-label" for="note">メモ（任意）</label>
-    <textarea id="note" style="margin-top:10px" placeholder="必要ならメモ（例：UDだけ応答がおかしい）"></textarea>
+    <textarea id="note" style="margin-top:10px"></textarea>
     <label class="field-label" for="work-outcome">作業の結果（任意）</label>
     <select id="work-outcome"></select>
     <details id="work-detail" style="margin-top:8px">
       <summary>異常・対応・結果を記録</summary>
-      <label class="field-label" for="work-issue">異常・症状</label><input id="work-issue" placeholder="例：Hyの値が異常">
-      <label class="field-label" for="work-response">対応</label><input id="work-response" placeholder="例：ケーブルを交換">
-      <label class="field-label" for="work-result">結果・経過</label><input id="work-result" placeholder="例：復旧を確認">
+      <label class="field-label" for="work-issue">異常・症状</label><input id="work-issue">
+      <label class="field-label" for="work-response">対応</label><input id="work-response">
+      <label class="field-label" for="work-result">結果・経過</label><input id="work-result">
     </details>
     <button class="manual-button" onclick="createManualRecord()">🔧 作業・メモを記録</button>
     <details style="margin-top:10px">
       <summary style="font-size:12px;color:#1d4ed8;cursor:pointer">作業ボタンを追加・編集</summary>
-      <div class="small-row"><input aria-label="追加する作業ボタン名" id="new-action" placeholder="例：機器撤収"><button class="secondary" onclick="addAction()">追加</button></div>
+      <label class="field-label" for="new-action">追加する作業ボタン名</label>
+      <div class="small-row"><input id="new-action"><button class="secondary" onclick="addAction()">追加</button></div>
       <div style="text-align:right;margin-top:5px"><button class="ghost" onclick="resetActions()">標準に戻す</button></div>
     </details>
   </section>
@@ -423,9 +428,10 @@ const STORE="photos";
 const DEFAULT_ACTIONS=["観測点到着","データ回収","地震計確認","SD交換","バッテリー交換","GPS確認","アンテナ交換","電源確認","移動開始","作業終了"];
 const WORK_OUTCOMES={"":"指定なし",normal:"正常・異常なし",issue:"異常あり",done:"実施",planned:"予定",skipped:"見送り"};
 const WORK_FIELDS=["outcome","issue","response","result"];
+const TRIP_BOUNDARY_LABELS=new Map([["trip-start","出張開始"],["trip-end","出張終了"]]);
 
 let actions=[...DEFAULT_ACTIONS], selectedActions=[], records=[], idCounter=0;
-let activeVisit=null, editingActions=[], lastBoundaryTap={};
+let activeVisit=null, editingActions=[], lastBoundaryTap=0;
 let latestGPS={lat:null,lng:null,accuracy:null,time:null};
 let gpsWatchId=null, deferredInstall=null, editingId=null;
 
@@ -580,26 +586,29 @@ function newFieldRecord(time,context){
   const now=new Date().toISOString();
   return {id:idCounter++,uid:recordIdentity(),createdAt:now,updatedAt:now,time,timeApprox:false,...context,actions:[],note:"",photos:[]};
 }
-function recordVisitBoundary(boundary,departurePlace=""){
+function recordBoundary(boundary){
   const tap=Date.now();
-  const key=departurePlace||boundary;
-  if(lastBoundaryTap.key===key&&tap-lastBoundaryTap.time<800&&records.at(-1)?.visitEvent===boundary)return;
-  lastBoundaryTap={key,time:tap};
+  if(tap-lastBoundaryTap<800&&records.at(-1)?.visitEvent===boundary)return;
+  lastBoundaryTap=tap;
   const time=nowText(true);
   const gps=currentGpsSnapshot();
-  const context=departurePlace?{location:departurePlace,visitId:recordIdentity(),...gps}:
+  const tripLabel=TRIP_BOUNDARY_LABELS.get(boundary);
+  const label=tripLabel||(boundary==="arrival"?"到着":"出発");
+  const input=locationLabel.value.trim();
+  // 出張の区切りに、直前の訪問先から引き継いだ場所名を付けない。
+  const context=tripLabel?{location:input===activeVisit?.location?"":input,visitId:recordIdentity(),...gps}:
     recordContext(time,gps,boundary==="arrival");
   const record=newFieldRecord(time,context);
   record.visitEvent=boundary;
-  record.actions=[boundary==="arrival"?"観測点到着":"出発"];
+  record.actions=[boundary==="arrival"?"観測点到着":label];
   records.push(record);
-  if(boundary==="departure"){
+  if(boundary!=="arrival"){
     activeVisit=null;
     locationLabel.value="";
+    $("visit-place-details").open=false;
   }
   save();markDropboxDirty();renderRecords();scheduleDropboxSync();
-  toast(departurePlace?`${departurePlace}からの出発を記録しました`:
-    boundary==="arrival"?"到着を記録しました":"出発を記録しました");
+  toast(`${label}を記録しました`);
 }
 
 function renderActions(){
