@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="現場記録">
-<title>出張現場記録 v0.8.1</title>
+<title>出張現場記録 v0.8.2</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
@@ -200,7 +200,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
 <header>
   <div class="header-row">
     <div>
-      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.1</span></div>
+      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.2</span></div>
       <div id="clock" class="sub"></div>
     </div>
     <div class="header-actions">
@@ -225,6 +225,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
       <button id="visit-arrive" class="secondary" onclick="recordVisitBoundary('arrival')">到着を記録</button>
       <button id="visit-leave" class="secondary" onclick="recordVisitBoundary('departure')">出発を記録</button>
     </div>
+    <button type="button" class="ghost" onclick="recordVisitBoundary('departure', '地震研')">地震研から出発</button>
     <p id="visit-status" class="meta" role="status"></p>
     <button id="visit-place-suggestion" type="button" class="secondary" hidden></button>
     <details id="visit-place-details" style="margin-top:8px">
@@ -579,12 +580,16 @@ function newFieldRecord(time,context){
   const now=new Date().toISOString();
   return {id:idCounter++,uid:recordIdentity(),createdAt:now,updatedAt:now,time,timeApprox:false,...context,actions:[],note:"",photos:[]};
 }
-function recordVisitBoundary(boundary){
+function recordVisitBoundary(boundary,departurePlace=""){
   const tap=Date.now();
-  if(lastBoundaryTap.boundary===boundary&&tap-lastBoundaryTap.time<800&&records.at(-1)?.visitEvent===boundary)return;
-  lastBoundaryTap={boundary,time:tap};
+  const key=departurePlace||boundary;
+  if(lastBoundaryTap.key===key&&tap-lastBoundaryTap.time<800&&records.at(-1)?.visitEvent===boundary)return;
+  lastBoundaryTap={key,time:tap};
   const time=nowText(true);
-  const record=newFieldRecord(time,recordContext(time,currentGpsSnapshot(),boundary==="arrival"));
+  const gps=currentGpsSnapshot();
+  const context=departurePlace?{location:departurePlace,visitId:recordIdentity(),...gps}:
+    recordContext(time,gps,boundary==="arrival");
+  const record=newFieldRecord(time,context);
   record.visitEvent=boundary;
   record.actions=[boundary==="arrival"?"観測点到着":"出発"];
   records.push(record);
@@ -593,7 +598,8 @@ function recordVisitBoundary(boundary){
     locationLabel.value="";
   }
   save();markDropboxDirty();renderRecords();scheduleDropboxSync();
-  toast(boundary==="arrival"?"到着を記録しました":"出発を記録しました");
+  toast(departurePlace?`${departurePlace}からの出発を記録しました`:
+    boundary==="arrival"?"到着を記録しました":"出発を記録しました");
 }
 
 function renderActions(){

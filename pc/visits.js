@@ -111,13 +111,18 @@ function visitDefaultText(log) {
     return [...new Set([...summary, ...tasks, ...visitWorkDetail(log)])].join("\n");
 }
 
-function visitRecordOutput(log) {
+function isStandaloneDeparture(visit) {
+    return Boolean(visit.name && visit.records.length === 1 && visitRecordBoundary(visit.records[0]) === "departure");
+}
+
+function visitRecordOutput(log, standaloneDeparture) {
     const edited = visitReview.records[log.id] || {};
     const text = edited.text ?? visitDefaultText(log);
+    const boundary = visitRecordBoundary(log);
     return {
         text,
-        include: edited.include ?? Boolean(text && !visitRecordBoundary(log)),
-        time: edited.time ?? Boolean(log.keepReportTime && !visitRecordBoundary(log))
+        include: edited.include ?? Boolean(text && (standaloneDeparture || !boundary)),
+        time: edited.time ?? Boolean(standaloneDeparture || (log.keepReportTime && !boundary))
     };
 }
 
@@ -142,6 +147,7 @@ function visitWarnings(visit) {
 function visitBoundarySummary(visit) {
     const arrival = visit.records.find(log => visitRecordBoundary(log) === "arrival");
     const departure = visit.records.findLast(log => visitRecordBoundary(log) === "departure");
+    if (isStandaloneDeparture(visit)) return `出発 ${visitTime(departure) || "時刻不明"}`;
     return [
         `到着 ${arrival && visitTime(arrival) || "記録なし"}`,
         `出発 ${departure && visitTime(departure) || "記録なし"}`,
@@ -152,20 +158,32 @@ function visitBoundarySummary(visit) {
 function formatVisitReport() {
     const days = new Map();
     for (const visit of buildReviewVisits()) {
+        const standaloneDeparture = isStandaloneDeparture(visit);
         const lines = [];
+        let departureHeading = false;
         for (const log of visit.records) {
-            const output = visitRecordOutput(log);
+            const output = visitRecordOutput(log, standaloneDeparture);
             if (!output.include || !output.text.trim()) continue;
             const fragments = output.text.trim().split("\n");
+            if (standaloneDeparture && fragments[0] === "出発") {
+                fragments[0] = reportHeadingPlace(visit.name, ["出発"]);
+                departureHeading = true;
+            }
             const time = output.time && visitTime(log);
             if (time) fragments[0] = `${time}　${fragments[0]}`;
             lines.push(fragments);
         }
         if (!lines.length) continue;
         const name = visit.name || "場所未入力";
-        const body = lines.length === 1 && lines[0].length === 1
-            ? `・${name}　${lines[0][0]}`
-            : [`・${name}`, ...lines.flatMap(([first, ...rest]) => [`　- ${first}`, ...rest.map(line => `　　${line}`)])].join("\n");
+        let body;
+        if (departureHeading) {
+            const [heading, ...details] = lines[0];
+            body = [heading, ...details.map(line => `　${line}`)].join("\n");
+        } else if (lines.length === 1 && lines[0].length === 1) {
+            body = `・${name}　${lines[0][0]}`;
+        } else {
+            body = [`・${name}`, ...lines.flatMap(([first, ...rest]) => [`　- ${first}`, ...rest.map(line => `　　${line}`)])].join("\n");
+        }
         if (!days.has(visit.day)) days.set(visit.day, []);
         days.get(visit.day).push(body);
     }
@@ -175,8 +193,8 @@ function formatVisitReport() {
         `【出張内容】\n${content || "（本文に載せる記録がありません）"}\n`;
 }
 
-function renderReviewRecord(log, index) {
-    const output = visitRecordOutput(log);
+function renderReviewRecord(log, index, standaloneDeparture) {
+    const output = visitRecordOutput(log, standaloneDeparture);
     const original = [String(log.task || "").trim(), ...visitWorkDetail(log)].filter(Boolean).join("\n");
     const id = escapeHtml(log.id);
     const caption = visitTime(log, true) || "時刻不明";
@@ -247,7 +265,7 @@ function renderVisitReview() {
         <p class="text-xs text-gray-600">${escapeHtml(visitBoundarySummary(selected))}</p>
         ${warnings.length ? `<ul aria-label="確認が必要な箇所" class="list-disc rounded-lg bg-amber-50 py-2 pl-7 text-xs text-amber-900">
             ${warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>` : ""}
-        ${selected.records.map(renderReviewRecord).join("")}`;
+        ${selected.records.map((log, index) => renderReviewRecord(log, index, isStandaloneDeparture(selected))).join("")}`;
 }
 
 function saveVisitReview(refresh = false) {
