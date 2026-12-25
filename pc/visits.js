@@ -44,6 +44,13 @@ function visitPlace(log) {
     return /^-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?$/.test(place) ? "" : place;
 }
 
+function nearbyLegacyRecord(log, previous) {
+    const { anchor, last } = previous;
+    return [log.lat, log.lng, anchor.lat, anchor.lng].every(Number.isFinite) &&
+        visitOrder(log) - visitOrder(last) <= 90 * 60 * 1000 &&
+        haversineMeters(log.lat, log.lng, anchor.lat, anchor.lng) <= 100;
+}
+
 function buildReviewVisits(sourceLogs = logs, review = visitReview) {
     const groups = new Map();
     const records = [...sourceLogs].sort((a, b) => visitOrder(a) - visitOrder(b) || Number(a.id) - Number(b.id));
@@ -54,13 +61,15 @@ function buildReviewVisits(sourceLogs = logs, review = visitReview) {
         const boundary = visitRecordBoundary(log);
         const explicitGroup = log.visitId ? `visit:${log.visitId}` : "";
         const followsLegacy = legacyGroup?.day === day && legacyGroup?.place === place &&
-            Boolean(day && place) && boundary !== "arrival";
+            Boolean(day) && boundary !== "arrival" && (Boolean(place) || nearbyLegacyRecord(log, legacyGroup));
         const group = review.groups[log.id] || explicitGroup ||
             (followsLegacy ? legacyGroup.group : `record:${log.id}`);
         const key = `${day || "unknown"}/${group}`;
         if (!groups.has(key)) groups.set(key, { key, day, group, records: [] });
         groups.get(key).records.push(log);
-        legacyGroup = explicitGroup || boundary === "departure" ? undefined : { day, place, group };
+        legacyGroup = explicitGroup || boundary === "departure" ? undefined : {
+            day, place, group, anchor: followsLegacy ? legacyGroup.anchor : log, last: log
+        };
     }
     return [...groups.values()].map(visit => ({
         ...visit,
@@ -122,14 +131,22 @@ function visitWarnings(visit) {
     if (arrivals.length && departures.length && visitOrder(departures[0]) < visitOrder(arrivals[0])) {
         warnings.push("出発時刻が到着より前");
     }
-    if (visit.records.some(log => log.visitId) && !arrivals.length) warnings.push("到着の記録なし");
-    if (visit.records.some(log => log.visitId) && !departures.length) warnings.push("出発の記録なし");
     visit.records.forEach(log => {
         const time = visitTime(log) || "時刻不明";
         if (log.outcome === "planned") warnings.push(`${time}　予定の作業を実施したか確認`);
         if ((log.outcome === "issue" || log.issue) && !log.result) warnings.push(`${time}　異常への対応結果を確認`);
     });
     return warnings;
+}
+
+function visitBoundarySummary(visit) {
+    const arrival = visit.records.find(log => visitRecordBoundary(log) === "arrival");
+    const departure = visit.records.findLast(log => visitRecordBoundary(log) === "departure");
+    return [
+        `到着 ${arrival && visitTime(arrival) || "記録なし"}`,
+        `出発 ${departure && visitTime(departure) || "記録なし"}`,
+        ...(!arrival || !departure ? [`記録の範囲 ${visitRange(visit)}`] : [])
+    ].join("　");
 }
 
 function formatVisitReport() {
@@ -227,6 +244,7 @@ function renderVisitReview() {
                     ${sameDay.map(visit => `<option value="${escapeHtml(visit.key)}">${escapeHtml(visitRange(visit))}　${escapeHtml(visit.name || "場所未入力")}</option>`).join("")}
                 </select></label>` : ""}
         </div>
+        <p class="text-xs text-gray-600">${escapeHtml(visitBoundarySummary(selected))}</p>
         ${warnings.length ? `<ul aria-label="確認が必要な箇所" class="list-disc rounded-lg bg-amber-50 py-2 pl-7 text-xs text-amber-900">
             ${warnings.map(warning => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>` : ""}
         ${selected.records.map(renderReviewRecord).join("")}`;

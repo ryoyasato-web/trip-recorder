@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="現場記録">
-<title>出張現場記録 v0.8.0</title>
+<title>出張現場記録 v0.8.1</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
@@ -200,7 +200,7 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
 <header>
   <div class="header-row">
     <div>
-      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.0</span></div>
+      <div class="title">出張現場記録 <span style="font-size:11px;font-weight:500;color:#bfdbfe">v0.8.1</span></div>
       <div id="clock" class="sub"></div>
     </div>
     <div class="header-actions">
@@ -220,15 +220,21 @@ button:hover:not(:disabled),.camera-button:hover{filter:none}
   </div>
 
   <section class="card" aria-labelledby="visit-heading">
-    <h2 id="visit-heading">訪問先</h2>
-    <label class="field-label" for="location-label">観測点・場所名</label>
-    <input id="location-label" placeholder="例：IBK608" autocomplete="off">
-    <select id="recent-visit-places" aria-label="最近の訪問先" hidden></select>
-    <p id="visit-status" class="meta" role="status"></p>
+    <h2 id="visit-heading">到着・出発</h2>
     <div class="small-row">
       <button id="visit-arrive" class="secondary" onclick="recordVisitBoundary('arrival')">到着を記録</button>
-      <button id="visit-leave" class="secondary" onclick="recordVisitBoundary('departure')" disabled>出発を記録</button>
+      <button id="visit-leave" class="secondary" onclick="recordVisitBoundary('departure')">出発を記録</button>
     </div>
+    <p id="visit-status" class="meta" role="status"></p>
+    <button id="visit-place-suggestion" type="button" class="secondary" hidden></button>
+    <details id="visit-place-details" style="margin-top:8px">
+      <summary>場所名を付ける（任意）</summary>
+      <form id="visit-place-form" class="small-row">
+        <input id="location-label" aria-label="観測点・場所名" placeholder="例：IBK608" autocomplete="off">
+        <button type="submit" class="secondary">場所名を保存</button>
+      </form>
+      <select id="recent-visit-places" aria-label="最近の訪問先" hidden></select>
+    </details>
   </section>
 
   <button class="sheet-btn" style="margin:0 0 10px;text-align:center;color:#1d4ed8" onclick="openPhotoGallery()">🖼 写真一覧を見る</button>
@@ -418,7 +424,7 @@ const WORK_OUTCOMES={"":"指定なし",normal:"正常・異常なし",issue:"異
 const WORK_FIELDS=["outcome","issue","response","result"];
 
 let actions=[...DEFAULT_ACTIONS], selectedActions=[], records=[], idCounter=0;
-let activeVisit=null, editingActions=[];
+let activeVisit=null, editingActions=[], lastBoundaryTap={};
 let latestGPS={lat:null,lng:null,accuracy:null,time:null};
 let gpsWatchId=null, deferredInstall=null, editingId=null;
 
@@ -451,7 +457,12 @@ function load(){
     idCounter=records.reduce((next,record)=>Number.isSafeInteger(record.id)?Math.max(next,record.id+1):next,idCounter);
     if(typeof d.note==="string")note.value=d.note;
     if(typeof d.locationLabel==="string")locationLabel.value=d.locationLabel;
-    if(typeof d.activeVisit?.id==="string")activeVisit=d.activeVisit;
+    if(typeof d.activeVisit?.id==="string"){
+      const previous=records.filter(record=>record.visitId===d.activeVisit.id);
+      const latestKnown=previous.find(record=>record.gpsAgeSec!=null&&record.gpsAgeSec<=120&&usableVisitPoint(record));
+      activeVisit={...d.activeVisit,day:d.activeVisit.day||previous[0]?.time.slice(0,10)||nowText(true).slice(0,10),
+        anchor:d.activeVisit.anchor||usableVisitPoint(latestKnown)};
+    }
     writeWorkDetails("work",d.workDraft||{});
   }catch(e){console.warn(e)}
 }
@@ -469,23 +480,78 @@ for(const prefix of ["work","edit"]){
 }
 for(const field of WORK_FIELDS) $(`work-${field}`).addEventListener("input",save);
 function renderVisit(){
-  const arrival=activeVisit&&records.find(record=>record.visitId===activeVisit.id&&record.visitEvent==="arrival");
-  const time=arrival?`　${arrival.time.split(" ").at(-1)}${arrival.timeApprox?"頃":""}着`:"";
-  $("visit-status").textContent=activeVisit?`訪問中　${activeVisit.location||"場所名未入力"}${time}`:"到着を記録すると，出発まで場所を引き継ぎます．";
-  $("visit-arrive").disabled=Boolean(activeVisit);
-  $("visit-leave").disabled=!activeVisit;
-  locationLabel.readOnly=Boolean(activeVisit);
+  const first=activeVisit&&records.find(record=>record.visitId===activeVisit.id);
+  const time=first?`　${first.time.split(" ").at(-1)}${first.timeApprox?"頃":""}${first.visitEvent==="arrival"?"着":"に記録開始"}`:"";
+  $("visit-status").textContent=activeVisit?`訪問中　${activeVisit.location||"場所名未入力"}${time}`:"場所名はあとで追加できます。作業や写真からでも訪問を始められます。";
+  $("visit-arrive").textContent=activeVisit?"次の訪問に到着":"到着を記録";
   const recent=[...new Set(records.slice().reverse().map(record=>record.location).filter(Boolean))].slice(0,30);
   const picker=$("recent-visit-places");
   picker.replaceChildren(new Option("最近の訪問先から選ぶ",""),...recent.map(place=>new Option(place)));
-  picker.hidden=Boolean(activeVisit)||!recent.length;
+  picker.hidden=!recent.length;
   $("add-work-photo").hidden=!lastWorkInVisit();
+  renderPlaceSuggestion();
 }
-$("recent-visit-places").addEventListener("change",event=>{
-  if(event.target.value)locationLabel.value=event.target.value;
-  event.target.value="";
-  save();
+$("visit-place-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  applyPlaceName(locationLabel.value.trim());
 });
+$("recent-visit-places").addEventListener("change",event=>{
+  if(event.target.value)applyPlaceName(event.target.value);
+});
+$("visit-place-suggestion").addEventListener("click",event=>{
+  if(event.target.dataset.place)applyPlaceName(event.target.dataset.place);
+});
+function renameVisit(id,from,to,updatedAt){
+  for(const record of records){
+    if(record.visitId===id&&record.location===from){record.location=to;record.updatedAt=updatedAt}
+  }
+  if(activeVisit?.id===id&&activeVisit.location===from){activeVisit.location=to;locationLabel.value=to}
+}
+function applyPlaceName(place){
+  const nameCurrent=activeVisit&&!visitHasChanged(nowText(true),currentGpsSnapshot());
+  if(nameCurrent&&place!==activeVisit.location){
+    renameVisit(activeVisit.id,activeVisit.location,place,new Date().toISOString());
+    markDropboxDirty();scheduleDropboxSync();
+  }
+  locationLabel.value=place;
+  $("visit-place-details").open=false;
+  save();renderRecords();
+  toast(nameCurrent?"訪問の場所名を保存しました":"次の記録に場所名を使います");
+}
+function usableVisitPoint(source){
+  if(!source||![source.lat,source.lng,source.gpsAccuracy].every(Number.isFinite)||source.gpsAccuracy>60)return null;
+  return {lat:source.lat,lng:source.lng,gpsAccuracy:source.gpsAccuracy};
+}
+function visitDistance(a,b){
+  const radians=Math.PI/180;
+  const latDelta=(b.lat-a.lat)*radians,lonDelta=(b.lng-a.lng)*radians;
+  const angle=Math.sin(latDelta/2)**2+Math.cos(a.lat*radians)*Math.cos(b.lat*radians)*Math.sin(lonDelta/2)**2;
+  return 12742000*Math.asin(Math.sqrt(Math.min(1,angle)));
+}
+function visitHasChanged(time,gps){
+  if(!activeVisit)return false;
+  if(activeVisit.day!==time.slice(0,10))return true;
+  const point=gps.gpsAgeSec!==null&&gps.gpsAgeSec<=120&&usableVisitPoint(gps);
+  const anchor=activeVisit.anchor;
+  return Boolean(point&&anchor&&visitDistance(point,anchor)>Math.max(250,3*(point.gpsAccuracy+anchor.gpsAccuracy)));
+}
+function renderPlaceSuggestion(){
+  const button=$("visit-place-suggestion");
+  const gps=currentGpsSnapshot();
+  const point=gps.gpsAgeSec!==null&&gps.gpsAgeSec<=120&&usableVisitPoint(gps);
+  let nearest=80,place="";
+  if(point&&!(activeVisit?.location||locationLabel.value.trim())&&!visitHasChanged(nowText(true),gps)){
+    for(const record of records){
+      const known=record.location&&usableVisitPoint(record);
+      if(!known)continue;
+      const distance=visitDistance(point,known);
+      if(distance<nearest){nearest=distance;place=record.location}
+    }
+  }
+  button.hidden=!place;
+  button.dataset.place=place;
+  button.textContent=place?`近くの場所名を使う　${place}`:"";
+}
 function lastWorkInVisit(){
   return activeVisit&&records.findLast(record=>record.visitId===activeVisit.id&&!record.visitEvent&&
     (record.actions.length||record.note||WORK_FIELDS.some(field=>record[field])));
@@ -497,17 +563,28 @@ function addPhotoToLastWork(){
   editPhotoInput.click();
 }
 function recordIdentity(){return crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${Math.random().toString(36).slice(2)}`}
-function recordContext(){
-  return {location:activeVisit?.location??locationLabel.value.trim(),visitId:activeVisit?.id||"",...currentGpsSnapshot()};
+function recordContext(time=nowText(true),gps=currentGpsSnapshot(),nextVisit=false){
+  if(!activeVisit||nextVisit||visitHasChanged(time,gps)){
+    const input=locationLabel.value.trim();
+    const location=activeVisit&&input===activeVisit.location?"":input;
+    const anchor=gps.gpsAgeSec!==null&&gps.gpsAgeSec<=120?usableVisitPoint(gps):null;
+    activeVisit={id:recordIdentity(),location,anchor,day:time.slice(0,10)};
+    locationLabel.value=location;
+  }else if(!activeVisit.anchor&&gps.gpsAgeSec!==null&&gps.gpsAgeSec<=120){
+    activeVisit.anchor=usableVisitPoint(gps);
+  }
+  return {location:activeVisit.location,visitId:activeVisit.id,...gps};
 }
 function newFieldRecord(time,context){
   const now=new Date().toISOString();
   return {id:idCounter++,uid:recordIdentity(),createdAt:now,updatedAt:now,time,timeApprox:false,...context,actions:[],note:"",photos:[]};
 }
 function recordVisitBoundary(boundary){
-  if((boundary==="arrival")===Boolean(activeVisit))return;
-  if(boundary==="arrival")activeVisit={id:recordIdentity(),location:locationLabel.value.trim()};
-  const record=newFieldRecord(nowText(true),recordContext());
+  const tap=Date.now();
+  if(lastBoundaryTap.boundary===boundary&&tap-lastBoundaryTap.time<800&&records.at(-1)?.visitEvent===boundary)return;
+  lastBoundaryTap={boundary,time:tap};
+  const time=nowText(true);
+  const record=newFieldRecord(time,recordContext(time,currentGpsSnapshot(),boundary==="arrival"));
   record.visitEvent=boundary;
   record.actions=[boundary==="arrival"?"観測点到着":"出発"];
   records.push(record);
@@ -536,8 +613,9 @@ function currentGpsSnapshot(){const age=gpsAge(),ok=latestGPS.lat!==null&&age<5*
 function exifMeta(file){return new Promise(resolve=>{const fallback=file.lastModified?new Date(file.lastModified):new Date();const finish=d=>resolve({name:file.name||"photo.jpg",takenAt:`${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}/${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}:${String(d.getSeconds()).padStart(2,"0")}`});if(typeof EXIF==="undefined"){finish(fallback);return}try{EXIF.getData(file,function(){finish(parseExifDate(EXIF.getTag(this,"DateTimeOriginal"))||parseExifDate(EXIF.getTag(this,"DateTimeDigitized"))||fallback)})}catch(e){finish(fallback)}})}
 photoInput.addEventListener("change",async e=>{
   const files=[...(e.target.files||[])].filter(file=>file.type.startsWith("image/"));
-  const context=recordContext();
   e.target.value="";
+  if(!files.length)return;
+  const context=recordContext();
   try{for(const file of files) await createPhotoRecord(file,context)}
   catch(error){console.warn(error);toast("写真を保存できませんでした。もう一度追加してください。")}
 });
@@ -546,6 +624,7 @@ async function createPhotoRecord(file,context=recordContext()){
   const rec=newFieldRecord(meta.takenAt,context);
   rec.photos=[meta];
   await storePhotos(rec.id,[file]);
+  if(activeVisit?.id===rec.visitId)rec.location=activeVisit.location;
   records.push(rec);
   save();markDropboxDirty();renderRecords();scheduleDropboxSync();
   if(navigator.vibrate)navigator.vibrate(60);
@@ -568,7 +647,7 @@ function startGPS(force=false){
   if(gpsWatchId!==null){navigator.geolocation.clearWatch(gpsWatchId);gpsWatchId=null}
   gpsChip.textContent="📍 GPS取得中";
   gpsWatchId=navigator.geolocation.watchPosition(p=>{
-    latestGPS={lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy,time:Date.now()};renderGPS();
+    latestGPS={lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy,time:Date.now()};renderGPS();renderPlaceSuggestion();
   },e=>{console.warn(e);gpsChip.textContent="📍 GPS未取得";gpsDetail.className="meta gps-warn";gpsDetail.textContent="位置情報を取得できません。権限・HTTPS・端末設定を確認してください。"},
   {enableHighAccuracy:true,maximumAge:15000,timeout:12000});
 }
@@ -582,7 +661,8 @@ async function clearPhotoDB(){try{const db=await openDB();await new Promise((res
 function createManualRecord(){
   const memo=note.value.trim(),work=workDetails("work");
   if(!selectedActions.length&&!memo&&!Object.values(work).some(Boolean)){alert("作業内容かメモを入力してください。");return}
-  records.push({...newFieldRecord(nowText(true),recordContext()),actions:[...selectedActions],note:memo,...work});
+  const time=nowText(true);
+  records.push({...newFieldRecord(time,recordContext(time)),actions:[...selectedActions],note:memo,...work});
   selectedActions=[];note.value="";writeWorkDetails("work",{});
   renderActions();renderRecords();save();markDropboxDirty();scheduleDropboxSync();if(navigator.vibrate)navigator.vibrate(50);
 }
@@ -631,12 +711,7 @@ function saveEdit(){
   if(!timeInput.reportValidity())return;
   const time=timeInput.value.replaceAll("-","/").replace("T"," ");
   const location=editLocation.value.trim(),updatedAt=new Date().toISOString();
-  if(rec.visitEvent==="arrival"&&rec.visitId&&location!==rec.location){
-    for(const related of records.filter(r=>r.visitId===rec.visitId&&r.location===rec.location)){
-      related.location=location;related.updatedAt=updatedAt;
-    }
-    if(activeVisit?.id===rec.visitId){activeVisit.location=location;locationLabel.value=location}
-  }
+  if(rec.visitId&&location!==rec.location)renameVisit(rec.visitId,rec.location,location,updatedAt);
   Object.assign(rec,workDetails("edit"),{time:time||rec.time,timeApprox:$("edit-time-approx").checked,
     location,note:editNote.value.trim(),actions:[...editingActions],updatedAt});
   rec.kind=recordKind(rec);
