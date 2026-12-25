@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>出張メール・報告ジェネレーター PC v0.7.3 (ERI 総合観測室向け)</title>
+    <title>出張メール・報告ジェネレーター PC v0.7.4 (ERI 総合観測室向け)</title>
     <!-- Tailwind CSS for styling -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- EXIF.js for reading image metadata -->
@@ -48,7 +48,7 @@ button{min-height:44px;border-radius:8px;font-size:16px;line-height:1.5;font-wei
 button:disabled{cursor:default;opacity:.55}
 input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select{font-size:16px;line-height:1.5;border:1px solid var(--ui-muted);border-radius:8px;padding:12px;background:#fff;color:var(--ui-ink)}
 input[type=checkbox],input[type=radio]{accent-color:var(--ui-blue)}
-input::placeholder,textarea::placeholder{color:var(--ui-muted);opacity:1}
+input::placeholder,textarea::placeholder{color:#626b78;opacity:1}
 :where(button,a,input,textarea,select,summary,[tabindex]):focus-visible{outline:3px solid var(--ui-ink)!important;outline-offset:3px;box-shadow:0 0 0 3px var(--ui-focus)!important}
 a{color:var(--ui-blue);text-decoration:underline;text-underline-offset:.2em}
 details{border-color:var(--ui-line);border-radius:8px}
@@ -157,7 +157,7 @@ body>header{position:sticky;top:0;z-index:30}
 
     <header class="bg-blue-800 text-white p-4 shadow-md flex-shrink-0 flex justify-between items-center">
         <div>
-            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.7.3</span></h1>
+            <h1 class="text-xl font-bold">出張メール・報告ジェネレーター <span class="text-sm font-normal text-blue-200">PC v0.7.4</span></h1>
             <p class="text-xs text-blue-200">現場記録を長期保存し、出張報告まで一元管理</p>
         </div>
         <div class="flex items-center gap-3">
@@ -209,7 +209,7 @@ body>header{position:sticky;top:0;z-index:30}
                     <div class="p-3 pt-1">
                         <textarea id="basic-paste-input" rows="7"
                             class="w-full p-2 border rounded bg-white text-sm font-mono"
-                            aria-label="同行者のメール・基本情報"></textarea>
+                            aria-label="同行者のメール・基本情報" placeholder="ここに貼り付け"></textarea>
                         <p class="text-[11px] text-gray-500 mt-1">
                             「項目名：内容」の形式を自動認識します。全角・半角の「：」に対応します。
                         </p>
@@ -363,7 +363,7 @@ body>header{position:sticky;top:0;z-index:30}
                                         <div class="font-bold text-sm text-amber-800 mb-1">メモ</div>
                                         <p class="text-[11px] text-gray-600 mb-2">「1002 1111」「10/02 1111」のような日時、次行の「オフィス」のような場所、作業内容を自動で分離して現場記録へ追加します。</p>
                                         <textarea id="memo-input" rows="5" class="w-full p-2 text-sm border rounded bg-white"
-                                            aria-label="取り込むメモ"></textarea>
+                                            aria-label="取り込むメモ" placeholder="ここに貼り付け"></textarea>
                                         <button onclick="importMemo()" class="mt-2 w-full text-xs bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 rounded-lg">メモから記録生成</button>
                                     </div>
 
@@ -444,7 +444,7 @@ body>header{position:sticky;top:0;z-index:30}
 
                         <section id="visit-review" aria-label="訪問別の報告編集" class="hidden space-y-3 rounded-xl border border-indigo-100 bg-slate-50 p-3">
                             <label for="visit-purpose" class="block text-sm font-bold text-gray-800">出張目的（任意）</label>
-                            <textarea id="visit-purpose" rows="2" class="block w-full rounded border p-2 text-sm"></textarea>
+                            <textarea id="visit-purpose" rows="2" class="block w-full rounded border p-2 text-sm" placeholder="ここに記入"></textarea>
                             <div class="grid items-start gap-3 xl:grid-cols-[minmax(9rem,1fr)_minmax(0,3fr)]">
                                 <nav aria-label="訪問タイムライン" id="visit-timeline" class="max-h-60 overflow-y-auto rounded-lg border bg-white p-2 xl:max-h-[36rem]"></nav>
                                 <div id="visit-detail" class="min-w-0 space-y-3 text-sm"></div>
@@ -623,7 +623,7 @@ body>header{position:sticky;top:0;z-index:30}
         </div>
     </div>
 
-    <script src="./visits.js?v=4"></script>
+    <script src="./visits.js?v=5"></script>
     <script>
         // アプリケーションの状態
         let logs = [];
@@ -2398,7 +2398,7 @@ body>header{position:sticky;top:0;z-index:30}
                             <summary class="cursor-pointer text-sm font-medium text-indigo-700">名前を編集</summary>
                             <form class="mt-2" onsubmit="event.preventDefault(); renameTripArchive(this)">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <input name="archiveTitle" value="${escapeHtml(a.title || "")}" required
+                                    <input name="archiveTitle" value="${escapeHtml(a.title || "")}" placeholder="ここに記入" required
                                         aria-label="出張アーカイブ名" class="w-full sm:w-80 border rounded px-3 py-2 text-sm">
                                     <button type="submit" class="bg-indigo-700 text-white px-4 py-2 rounded text-sm disabled:opacity-50">名前を保存</button>
                                 </div>
@@ -3292,7 +3292,7 @@ body>header{position:sticky;top:0;z-index:30}
                                     <div class="mt-2 flex flex-col sm:flex-row gap-2">
                                         <input value="${escapeHtml(ev.location || "")}"
                                             oninput="updateEvent(${ev.id}, 'location', this.value)"
-                                            class="flex-1 border rounded p-2 text-sm" aria-label="場所名">
+                                            class="flex-1 border rounded p-2 text-sm" aria-label="場所名" placeholder="ここに記入">
                                         <button onclick="rememberEventLocation(${ev.id})"
                                             class="text-xs border border-blue-200 rounded px-3 bg-blue-50 text-blue-800 hover:bg-blue-100">
                                             よく使う場所に登録
@@ -4106,7 +4106,7 @@ body>header{position:sticky;top:0;z-index:30}
                 if (log.isLoadingAddress) {
                     locationInputHTML = `<div class="flex items-center gap-2 text-sm text-gray-500 py-1"><div class="spinner"></div>住所を取得中...</div>`;
                 } else {
-                    locationInputHTML = `<input type="text" value="${escapeHtml(log.location)}" onchange="updateLog(${log.id}, 'location', this.value)" aria-label="場所名" class="w-full text-sm border-b focus:border-blue-500 outline-none pb-1 bg-transparent">`;
+                    locationInputHTML = `<input type="text" value="${escapeHtml(log.location)}" onchange="updateLog(${log.id}, 'location', this.value)" aria-label="場所名" placeholder="ここに記入" class="w-full text-sm border-b focus:border-blue-500 outline-none pb-1 bg-transparent">`;
                 }
 
                 const isDropboxLog = log.sourceType === "dropbox";
@@ -4134,7 +4134,7 @@ body>header{position:sticky;top:0;z-index:30}
                         </div>
                         <div class="w-full md:w-2/3 flex flex-col min-w-0">
                             <label class="text-xs text-gray-500 mb-1">作業内容</label>
-                            <textarea oninput="updateLog(${log.id}, 'task', this.value)" aria-label="作業内容" class="w-full min-h-[92px] p-2 text-sm border rounded-lg bg-gray-50 focus:bg-white focus:ring-1 focus:ring-blue-400 outline-none resize-y box-border">${escapeHtml(log.task)}</textarea>
+                            <textarea oninput="updateLog(${log.id}, 'task', this.value)" aria-label="作業内容" placeholder="ここに記入" class="w-full min-h-[92px] p-2 text-sm border rounded-lg bg-gray-50 focus:bg-white focus:ring-1 focus:ring-blue-400 outline-none resize-y box-border">${escapeHtml(log.task)}</textarea>
                             <div class="mt-2 space-y-1">
                                 ${log.sourceFile ? `<div class="text-[10px] text-gray-400 break-all">元画像: ${escapeHtml(log.sourceFile)}</div>` : ""}
                                 ${log.sourceType === "dropbox" ? '<div class="text-[10px] text-blue-500">Dropboxから取り込み</div>' :

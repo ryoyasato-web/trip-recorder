@@ -268,7 +268,7 @@ function renderVisitReview() {
     detail.innerHTML = `
         <div class="flex flex-wrap items-end gap-2">
             <label class="flex-1 text-xs font-bold text-gray-600">${selected.tripLabel ? "場所名（任意）" : "訪問先の表示名"}
-                <input id="review-visit-name" class="block w-full rounded border p-2 text-sm" value="${escapeHtml(selected.name)}">
+                <input id="review-visit-name" class="block w-full rounded border p-2 text-sm" value="${escapeHtml(selected.name)}" placeholder="ここに記入">
             </label>
             ${sameDay.length ? `<label class="text-xs font-bold text-gray-600">同日の訪問と結合
                 <select id="review-merge-visit" class="block rounded border p-2 text-sm">
